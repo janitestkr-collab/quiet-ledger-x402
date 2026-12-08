@@ -8,6 +8,7 @@
 **Quiet Ledger** (`v1.3.1`) is a live, zero-dependency, non-custodial **Base Mainnet (`eip155:8453`) x402 v2** verification, seller-diligence, and structured document-intelligence API with built-in **Remote Streamable HTTP MCP** (`/mcp`) and **A2A JSON-RPC 2.0** (`/a2a`)—running on Cloudflare Workers with zero accounts and zero API keys required.
 
 - **Live Base URL**: `https://quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev`
+- **Product Walkthrough Demo (80s, Base Mainnet Proof)**: [`https://youtu.be/Dl-qSNHUV8o`](https://youtu.be/Dl-qSNHUV8o)
 - **Remote MCP Endpoint (`streamable-http`)**: `https://quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev/mcp` (`GET /.well-known/mcp.json`)
 - **Discovery Manifests**: [`/.well-known/x402`](https://quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev/.well-known/x402) · [`/.well-known/mcp.json`](https://quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev/.well-known/mcp.json) · [`/.well-known/agent.json`](https://quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev/.well-known/agent.json) · [`/openapi.json`](https://quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev/openapi.json) · [`/llms.txt`](https://quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev/llms.txt)
 - **Payment Rail**: HTTP x402 v2 · `exact` · EIP-3009 · Base Mainnet (`eip155:8453`) USDC (`0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913`)
