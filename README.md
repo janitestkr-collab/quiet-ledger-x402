@@ -16,6 +16,10 @@
 - **Verified Base Mainnet Settlement Proof**: [Basescan Tx `0xb1f92577...9233`](https://basescan.org/tx/0xb1f9257778bdd02ab437137e459eb07da4d2d5fc294efb4e54de8f19cf829233) (Block `67387464`, `$0.005000` Base USDC, `payapi.market` `payment_verified: true`)
 - **Ecosystem Directories**: [Glama (`TDQS A · 3.9/5.0`)](https://glama.ai/mcp/connectors/dev.workers.quiet-ledger-27a12e8884b5.quiet-ledger-x402/quiet-ledger) · [Official MCP Registry (`v1.3.0+`)](https://registry.modelcontextprotocol.io/v0/servers?search=quiet-ledger) · [A2A Registry (`WORKING · 8/8`)](https://a2aregistry.org/api/agents/69daf64b-1e57-42df-b080-755d2319db38) · [x402scan (`8/8`)](https://www.x402scan.com/server/2df86f20-c96f-47d2-b40d-a3515bdd45fd) · [Agent402 (`8/8`)](https://agent402.tools/api/index?seller=quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev)
 
+## Architecture
+
+![Quiet Ledger x402 Architecture](docs/architecture.svg)
+
 ---
 
 ## Endpoints & MCP Tools (8 Paid x402 Routes + 2 Free MCP Triage Tools)

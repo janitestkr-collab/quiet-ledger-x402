@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1280 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="quiet-ledger-arch-title quiet-ledger-arch-desc" id="architecture-root">
+        <title id="quiet-ledger-arch-title">Quiet Ledger x402 Architecture</title>
+        <desc id="quiet-ledger-arch-desc">Architecture diagram showing AI agent requests over x402, MCP, and A2A moving through the Quiet Ledger Cloudflare Worker and SalesLedger Durable Object to PayAI Base EIP-3009 USDC settlement with ERC-8021 builder code bc_6pdsvjzd and SHA-256 Basescan proof.</desc>
+        <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #architecture-root { --color-paper:   #f6f7fa;
+      --color-ink:     #111827;
+      --color-muted:   #475569;
+      --color-accent:  #0052ff;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #architecture-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #architecture-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#architecture-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="architecture-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#475569"/>
+          </marker>
+          <marker id="architecture-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#0052ff"/>
+          </marker>
+          <marker id="architecture-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#1d4ed8"/>
+          </marker>
+        </defs>
+
+        <!-- Clean editorial alabaster paper -->
+        <rect width="100%" height="100%" fill="#f6f7fa"/>
+
+        <!-- Header title inside SVG for standalone portability -->
+        <text x="40" y="44" fill="#526075" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.16em">QUIET LEDGER X402 · BASE MAINNET (EIP155:8453)</text>
+        <text x="40" y="76" fill="#111827" font-size="28" font-weight="400" font-family="'Instrument Serif', Georgia, serif">Zero-Account Pay-Per-Call Settlement &amp; Proof Architecture</text>
+
+        <!-- Zone: Cloudflare Edge Runtime (drawn before arrows and nodes) -->
+        <rect x="320" y="180" width="284" height="296" rx="8"
+              fill="#111827" stroke="#111827" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.12"/>
+        <rect x="332" y="184" width="140" height="12" rx="2" fill="#f6f7fa"/>
+        <text x="402" y="193" fill="#526075" font-size="7" font-family="'Geist Mono', ui-monospace, monospace"
+              text-anchor="middle" letter-spacing="0.14em">CLOUDFLARE EDGE WORKER</text>
+
+        <!-- Arrows first (strictly orthogonal, behind boxes) -->
+        <!-- 1. Client -> Edge Worker (fanned upper port y=248) -->
+        <line x1="244" y1="248" x2="340" y2="248" stroke="#1d4ed8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+        <!-- 2. Edge Worker -> Client return (fanned lower port y=284, dashed) -->
+        <path d="M 340,284 H 244" fill="none" stroke="#475569" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow)"/>
+        <!-- 3. Edge Worker -> Zero-SSRF Upstreams (leaves top edge right of zone label at x=524, turns right into left edge y=132) -->
+        <path d="M 524,220 V 140 Q 524,132 532,132 H 688" fill="none" stroke="#1d4ed8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+        <!-- 4. Edge Worker -> SalesLedger State (vertical straight line x=462) -->
+        <line x1="462" y1="308" x2="462" y2="384" stroke="#475569" stroke-width="1.2" marker-end="url(#architecture-arrow)"/>
+        <!-- 5. Edge Worker -> PayAI Facilitator (primary Base focal path y=264) -->
+        <line x1="584" y1="264" x2="688" y2="264" stroke="#0052ff" stroke-width="1.4" marker-end="url(#architecture-arrow-accent)"/>
+        <!-- 6. PayAI Facilitator -> SHA-256 Receipt + Basescan Proof (primary Base focal path y=264) -->
+        <line x1="944" y1="264" x2="1040" y2="264" stroke="#0052ff" stroke-width="1.4" marker-end="url(#architecture-arrow-accent)"/>
+
+        <!-- Arrow labels (each on opaque paper mask with >=6px visible gap from stroke) -->
+        <rect x="256" y="228" width="72" height="12" rx="2" fill="#f6f7fa"/>
+        <text x="292" y="237" fill="#1d4ed8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HTTP / MCP</text>
+
+        <rect x="260" y="292" width="64" height="12" rx="2" fill="#f6f7fa"/>
+        <text x="292" y="301" fill="#475569" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">402 / 200</text>
+
+        <rect x="564" y="112" width="84" height="12" rx="2" fill="#f6f7fa"/>
+        <text x="606" y="121" fill="#1d4ed8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">LIVE QUERIES</text>
+
+        <rect x="472" y="340" width="92" height="12" rx="2" fill="#f6f7fa"/>
+        <text x="518" y="349" fill="#475569" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RESERVE / SEAL</text>
+
+        <rect x="596" y="244" width="80" height="12" rx="2" fill="#f6f7fa"/>
+        <text x="636" y="253" fill="#0052ff" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">VERIFY SETTLE</text>
+
+        <rect x="956" y="244" width="72" height="12" rx="2" fill="#f6f7fa"/>
+        <text x="992" y="253" fill="#0052ff" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TX RECEIPT</text>
+
+        <!-- Node 1: AI Agent / MCP / A2A Client (input treatment) -->
+        <rect x="40" y="220" width="204" height="88" rx="6" fill="#f6f7fa"/>
+        <rect x="40" y="220" width="204" height="88" rx="6" fill="#475569" stroke="#526075" stroke-width="1" fill-opacity="0.09"/>
+        <rect x="48" y="228" width="44" height="12" rx="2" fill="none" stroke="#526075" stroke-width="0.8" stroke-opacity="0.45"/>
+        <text x="70" y="237" fill="#526075" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CLIENT</text>
+        <text x="142" y="264" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">AI Agent / MCP / A2A</text>
+        <text x="142" y="284" fill="#475569" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">x402 v2 · /mcp · /a2a</text>
+
+        <!-- Node 2: Quiet Ledger Edge Worker (Focal #1) -->
+        <rect x="340" y="220" width="244" height="88" rx="6" fill="#f6f7fa"/>
+        <rect x="340" y="220" width="244" height="88" rx="6" fill="#0052ff" stroke="#0052ff" stroke-width="1.2" fill-opacity="0.07"/>
+        <rect x="348" y="228" width="36" height="12" rx="2" fill="none" stroke="#0052ff" stroke-width="0.8" stroke-opacity="0.45"/>
+        <text x="366" y="237" fill="#0052ff" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">EDGE</text>
+        <text x="462" y="264" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Quiet Ledger Edge Worker</text>
+        <text x="462" y="284" fill="#475569" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">8 Routes · 402 Guard · $0.005/$0.05</text>
+
+        <!-- Node 3: SalesLedger Durable Object State (store treatment) -->
+        <rect x="340" y="384" width="244" height="76" rx="6" fill="#f6f7fa"/>
+        <rect x="340" y="384" width="244" height="76" rx="6" fill="#111827" stroke="#475569" stroke-width="1" fill-opacity="0.04"/>
+        <rect x="348" y="392" width="44" height="12" rx="2" fill="none" stroke="#475569" stroke-width="0.8" stroke-opacity="0.45"/>
+        <text x="370" y="401" fill="#475569" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STATE</text>
+        <text x="462" y="424" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SalesLedger SQLite</text>
+        <text x="462" y="444" fill="#475569" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Nonce Replay · AES-GCM · Caps</text>
+
+        <!-- Node 4: PayAI Facilitator (Focal #2) -->
+        <rect x="688" y="220" width="256" height="88" rx="6" fill="#f6f7fa"/>
+        <rect x="688" y="220" width="256" height="88" rx="6" fill="#0052ff" stroke="#0052ff" stroke-width="1.2" fill-opacity="0.07"/>
+        <rect x="696" y="228" width="40" height="12" rx="2" fill="none" stroke="#0052ff" stroke-width="0.8" stroke-opacity="0.45"/>
+        <text x="716" y="237" fill="#0052ff" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">BASE</text>
+        <text x="816" y="264" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">PayAI Facilitator</text>
+        <text x="816" y="284" fill="#475569" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">EIP-3009 USDC · ERC-8021 bc_6pdsvjzd</text>
+
+        <!-- Node 5: Zero-SSRF Upstreams (external treatment) -->
+        <rect x="688" y="96" width="256" height="72" rx="6" fill="#f6f7fa"/>
+        <rect x="688" y="96" width="256" height="72" rx="6" fill="#111827" stroke="#111827" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.28"/>
+        <rect x="696" y="104" width="52" height="12" rx="2" fill="none" stroke="#111827" stroke-width="0.8" stroke-opacity="0.25"/>
+        <text x="722" y="113" fill="#526075" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">0% SSRF</text>
+        <text x="816" y="136" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Hardcoded Public Upstreams</text>
+        <text x="816" y="152" fill="#475569" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Base RPC · DoH DNS · Agent402</text>
+
+        <!-- Node 6: Deterministic SHA-256 Receipt + Basescan Proof (backend crisp white) -->
+        <rect x="1040" y="220" width="200" height="88" rx="6" fill="#f6f7fa"/>
+        <rect x="1040" y="220" width="200" height="88" rx="6" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+        <rect x="1048" y="228" width="44" height="12" rx="2" fill="none" stroke="#111827" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="1070" y="237" fill="#111827" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PROOF</text>
+        <text x="1140" y="264" fill="#111827" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SHA-256 + Basescan</text>
+        <text x="1140" y="284" fill="#475569" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Block #67387464 · $0.005 USDC</text>
+
+        <!-- Editorial annotation callout (1 max) -->
+        <text x="688" y="416" fill="#475569" font-size="14" font-style="italic" font-family="'Instrument Serif', Georgia, serif">Invalid inputs return HTTP 400 before settlement — zero USDC billed.</text>
+        <text x="688" y="436" fill="#526075" font-size="9" font-family="'Geist Mono', ui-monospace, monospace">Live Tx: 0xb1f925...29233 · PayAPI payment_verified: true · MIT Open Source</text>
+
+        <!-- Legend strip (horizontal at bottom) -->
+        <line x1="40" y1="516" x2="1240" y2="516" stroke="#111827" stroke-width="0.8" stroke-opacity="0.12"/>
+        <text x="40" y="536" fill="#475569" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.16em">LEGEND</text>
+
+        <rect x="40" y="552" width="16" height="12" rx="2" fill="#0052ff" stroke="#0052ff" stroke-width="1.2" fill-opacity="0.07"/>
+        <text x="64" y="561" fill="#475569" font-size="9" font-family="'Geist', system-ui, sans-serif">Focal edge &amp; Base settlement</text>
+
+        <rect x="240" y="552" width="16" height="12" rx="2" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+        <text x="264" y="561" fill="#475569" font-size="9" font-family="'Geist', system-ui, sans-serif">Deterministic proof</text>
+
+        <rect x="400" y="552" width="16" height="12" rx="2" fill="#111827" stroke="#475569" stroke-width="1" fill-opacity="0.04"/>
+        <text x="424" y="561" fill="#475569" font-size="9" font-family="'Geist', system-ui, sans-serif">Durable state</text>
+
+        <rect x="536" y="552" width="16" height="12" rx="2" fill="#475569" stroke="#526075" stroke-width="1" fill-opacity="0.09"/>
+        <text x="560" y="561" fill="#475569" font-size="9" font-family="'Geist', system-ui, sans-serif">Agent client</text>
+
+        <rect x="668" y="552" width="16" height="12" rx="2" fill="#111827" stroke="#111827" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.28"/>
+        <text x="692" y="561" fill="#475569" font-size="9" font-family="'Geist', system-ui, sans-serif">External upstream</text>
+
+        <line x1="824" y1="558" x2="852" y2="558" stroke="#0052ff" stroke-width="1.4" marker-end="url(#architecture-arrow-accent)"/>
+        <text x="860" y="561" fill="#475569" font-size="9" font-family="'Geist', system-ui, sans-serif">Base USDC flow</text>
+
+        <line x1="976" y1="558" x2="1004" y2="558" stroke="#1d4ed8" stroke-width="1.2" marker-end="url(#architecture-arrow-link)"/>
+        <text x="1012" y="561" fill="#475569" font-size="9" font-family="'Geist', system-ui, sans-serif">HTTP / RPC call</text>
+
+        <line x1="1124" y1="558" x2="1152" y2="558" stroke="#475569" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#architecture-arrow)"/>
+        <text x="1160" y="561" fill="#475569" font-size="9" font-family="'Geist', system-ui, sans-serif">402 / response</text>
+      </svg>
