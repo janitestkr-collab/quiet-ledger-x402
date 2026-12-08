@@ -1,0 +1,17 @@
+{
+  "name": "quiet-ledger-x402",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-08-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "LEDGER", "class_name": "SalesLedger" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SalesLedger"] }],
+  "vars": {
+    "SALES_MODE": "closed",
+    "PUBLIC_ORIGIN": "",
+    "PAY_TO": "",
+    "DAILY_REQUEST_LIMIT": "4000",
+    "FREE_CREDIT_BUDGET": "0"
+  }
+}

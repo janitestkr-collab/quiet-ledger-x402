@@ -1,0 +1,28 @@
+{
+  "name": "quiet-ledger-x402",
+  "version": "1.3.1",
+  "description": "Base Mainnet x402 v2 verification, seller-diligence, and structured document-intelligence API + Remote Streamable HTTP MCP & A2A server on Cloudflare Workers.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/janitestkr-collab/quiet-ledger-x402.git"
+  },
+  "engines": {
+    "node": ">=24.12"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/e2e.mjs test/products.mjs",
+    "test:unit": "node --test test/products.mjs",
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json",
+    "benchmark": "node test/benchmark.mjs",
+    "smoke:live": "node scripts/smoke-live.mjs https://quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20260821.1",
+    "ajv": "8.18.0",
+    "typescript": "6.0.2",
+    "workerd": "1.20260820.1"
+  }
+}
