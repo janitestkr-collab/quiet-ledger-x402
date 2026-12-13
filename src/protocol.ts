@@ -1,12 +1,27 @@
-import type { Endpoint } from "./endpoints/index.ts";
+import type { Endpoint, Product } from "./endpoints/index.ts";
 import { object, type Schema } from "./schema.ts";
 
 export const BRAND = "Quiet Ledger";
+export const SERVICE_VERSION = "1.4.1";
+export const operationId = (e: Endpoint) => e.path.slice(1).replace(/[^a-z0-9]+/g, "_");
+export function usdAmount(micro: string) {
+  const n = BigInt(micro);
+  const frac = (n % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
+  return String(n / 1_000_000n) + (frac ? "." + frac : "");
+}
 export const NOTICE = "AS-IS digital data, provided without warranty.";
 export const BASE_BUILDER_CODE = "bc_6pdsvjzd";
 export const BASE = "eip155:8453";
 export const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const PAYAI = "https://facilitator.payai.network";
+export const CDP_HOST = "api.cdp.coinbase.com";
+export const CDP_BASE = `https://${CDP_HOST}/platform`;
+
+export function firstSentence(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const m = /^(.+?[.!?])(?:\s|$)/.exec(clean);
+  return m ? m[1] : clean;
+}
 export const address = /^0x[0-9a-fA-F]{40}$/;
 export const hash32 = /^0x[0-9a-fA-F]{64}$/;
 export const noticeFields = { brand: BRAND, notice: NOTICE };
@@ -20,6 +35,9 @@ export function baseHeaders(extra: Record<string, string> = {}) {
   return {
     "cache-control": "private, no-store",
     "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "x-frame-options": "DENY",
+    "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     "access-control-allow-origin": "*",
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "content-type, accept, payment-signature, mcp-protocol-version, mcp-session-id",
@@ -65,7 +83,7 @@ export function resource(e: Endpoint, origin: string) {
     name: `${BRAND} — ${e.name}`,
     iconUrl: origin + "/icon.svg",
     tags,
-    description: `${BRAND} — ${e.name}. ${e.description} ${NOTICE}`
+    description: `${BRAND} — ${e.name}. ${firstSentence(e.description)} ${NOTICE}`
   };
 }
 
@@ -80,7 +98,7 @@ export function mcpResource(e: Endpoint, origin: string) {
     name: `${BRAND} — ${e.name}`,
     iconUrl: origin + "/icon.svg",
     tags,
-    description: `${BRAND} — ${e.name}. ${e.description} ${NOTICE}`
+    description: `${BRAND} — ${e.name}. ${firstSentence(e.description)} ${NOTICE}`
   };
 }
 
@@ -100,17 +118,21 @@ export function productSchema(e: Endpoint) {
   });
 }
 
-export function bazaar(e: Endpoint) {
+export function bazaar(e: Endpoint & { toolName?: string }) {
   const field = e.method === "GET" ? "queryParams" : "body";
   const bodyType = e.method === "POST" ? { bodyType: "json" } : {};
+  const toolField = e.toolName ? { toolName: e.toolName } : {};
   const inputProps: Record<string, Schema> = { type: literal("http"), method: literal(e.method), [field]: e.input };
   if (e.method === "POST") inputProps.bodyType = literal("json");
+  if (e.toolName) inputProps.toolName = literal(e.toolName);
   const provenance = { source: e.source, fetched_at: "2026-01-01T00:00:00.000Z", block_or_version: e.version, sha256: e.exampleSha256 };
   const example = { data: e.exampleOutput, provenance, ...noticeFields };
   const output = productSchema(e);
   return {
+    ...toolField,
+    description: `${BRAND} — ${e.name}. ${firstSentence(e.description)}`,
     info: {
-      input: { type: "http", method: e.method, ...bodyType, [field]: e.exampleInput },
+      input: { type: "http", method: e.method, ...bodyType, ...toolField, [field]: e.exampleInput },
       output: { type: "json", example }
     },
     schema: {
@@ -125,6 +147,8 @@ export function bazaarMcp(e: Endpoint, toolName: string) {
   const example = { data: e.exampleOutput, provenance, ...noticeFields };
   const output = productSchema(e);
   return {
+    toolName,
+    description: `${BRAND} — ${e.name}. ${firstSentence(e.description)}`,
     info: {
       input: {
         type: "mcp",
@@ -159,7 +183,7 @@ export function bazaarMcp(e: Endpoint, toolName: string) {
   };
 }
 
-export function openApi(entries: Endpoint[], origin: string) {
+export function openApi(entries: Product[], origin: string) {
   const paths = Object.fromEntries(entries.map(e => {
     const schema = e.input;
     const input = e.method === "POST"
@@ -177,7 +201,9 @@ export function openApi(entries: Endpoint[], origin: string) {
       };
     return [e.path, {
       [e.method.toLowerCase()]: {
-        operationId: e.path.slice(1).replace(/[^a-z0-9]+/g, "_"),
+        operationId: operationId(e),
+        "x-mcp-tool": e.toolName,
+        "x-example-input": e.exampleInput,
         summary: e.name,
         description: e.description,
         tags: (e.tags ?? ["x402", "base-usdc"]).filter(t => /^[\x20-\x7e]{1,32}$/.test(t)).slice(0, 5),
@@ -185,10 +211,11 @@ export function openApi(entries: Endpoint[], origin: string) {
         ...input,
         "x-payment-info": {
           protocols: [{ x402: {} }],
-          price: { mode: "fixed", currency: "USD", amount: String(Number(e.priceMicro) / 1_000_000) }
+          price: { mode: "fixed", currency: "USD", amount: usdAmount(e.priceMicro) }
         },
         responses: {
           "200": { description: "Settled Base USDC payment.", content: { "application/json": { schema: productSchema(e) } } },
+          "400": { description: "Invalid signed request. No settlement attempted." },
           "402": {
             description: "Read PAYMENT-REQUIRED, then retry with PAYMENT-SIGNATURE.",
             headers: { "PAYMENT-REQUIRED": { schema: { type: "string" }, description: "Base64-encoded x402 v2 challenge." } }
@@ -199,13 +226,17 @@ export function openApi(entries: Endpoint[], origin: string) {
   }));
   return jsonResponse(200, {
     openapi: "3.1.0",
-    info: { title: BRAND, version: "1.3.1", description: NOTICE },
+    info: {
+      title: BRAND,
+      version: SERVICE_VERSION,
+      description: `${BRAND} provides ${entries.length} Base USDC x402 v2 APIs for token diligence, wallet readiness, table extraction, DNS/seller audits, input security, and USDC reconciliation. ${NOTICE}`
+    },
     servers: [{ url: origin }],
     paths
   });
 }
 
-export function catalog(entries: Endpoint[], origin: string, payTo: string) {
+export function catalog(entries: Product[], origin: string, payTo: string) {
   return {
     spec: "agent402-service-manifest/1",
     version: 1,
@@ -213,7 +244,7 @@ export function catalog(entries: Endpoint[], origin: string, payTo: string) {
     resourceCount: entries.length,
     x402Version: 2,
     name: BRAND,
-    description: NOTICE,
+    description: `${BRAND} provides ${entries.length} Base USDC x402 v2 APIs for token diligence, wallet readiness, table extraction, DNS/seller audits, input security, and USDC reconciliation. ${NOTICE}`,
     homepage: origin,
     iconUrl: origin + "/icon.svg",
     primaryResource: origin + entries[0].path,
@@ -221,7 +252,8 @@ export function catalog(entries: Endpoint[], origin: string, payTo: string) {
     mcp: {
       transport: "streamable-http",
       url: origin + "/mcp",
-      manifest: origin + "/.well-known/mcp.json"
+      manifest: origin + "/.well-known/mcp.json",
+      serverCard: origin + "/.well-known/mcp/server-card.json"
     },
     baseBuilderCode: BASE_BUILDER_CODE,
     payment: { x402: { primaryNetwork: BASE, asset: "USDC", payTo } },
@@ -232,6 +264,7 @@ export function catalog(entries: Endpoint[], origin: string, payTo: string) {
         type: "http",
         x402Version: 2,
         serviceName: e.name,
+        mcpTool: e.toolName,
         iconUrl: res.iconUrl,
         tags: res.tags,
         description: res.description,

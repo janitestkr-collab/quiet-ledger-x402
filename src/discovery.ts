@@ -1,18 +1,60 @@
-import type { Endpoint } from "./endpoints/index.ts";
-import { BASE, BASE_BUILDER_CODE, BRAND, NOTICE, USDC } from "./protocol.ts";
+import { freeNames, type Product } from "./endpoints/index.ts";
+import { BASE, BASE_BUILDER_CODE, BRAND, NOTICE, SERVICE_VERSION, USDC, operationId, usdAmount } from "./protocol.ts";
+import { object } from "./schema.ts";
 
 export const X402SCAN_URL = "https://www.x402scan.com/server/2df86f20-c96f-47d2-b40d-a3515bdd45fd";
 export const HELIOLITH_URL = "https://heliolith-gallery.quiet-ledger-27a12e8884b5.workers.dev";
+export const PUBLIC_REPO_URL = "https://github.com/janitestkr-collab/quiet-ledger-x402";
+export const MCP_REGISTRY_NAME = "dev.workers.quiet-ledger-27a12e8884b5.quiet-ledger-x402/quiet-ledger";
 // Public Ed25519 verification record ONLY (private key stays strictly isolated outside repository).
 export const DEFAULT_MCP_REGISTRY_AUTH = "v=MCPv1; k=ed25519; p=rx8rHI7FsH984mYplF56W5TVaORUqjIMjzv/kHnWHgs=";
 
+export const MCP_VERSION = "2025-11-25";
 export function formatUsd(priceMicro: string) {
-  const n = BigInt(priceMicro);
-  const whole = n / 1_000_000n;
-  const frac = (n % 1_000_000n).toString().padStart(6, "0");
-  const trimmed = frac.replace(/0+$/, "");
-  const padded = trimmed.length < 3 ? trimmed.padEnd(3, "0") : trimmed;
-  return `$${whole}.${padded}`;
+  const [whole, part = ""] = usdAmount(priceMicro).split(".");
+  return "$" + whole + "." + part.padEnd(3, "0");
+}
+
+export function pricingSummary(entries: Product[]) {
+  const groups = new Map<string, number>();
+  for (const e of entries) groups.set(e.priceMicro, (groups.get(e.priceMicro) ?? 0) + 1);
+  return [...groups]
+    .sort((a, b) => (BigInt(a[0]) < BigInt(b[0]) ? -1 : BigInt(a[0]) > BigInt(b[0]) ? 1 : 0))
+    .map(([amount, n]) => n + " × " + formatUsd(amount))
+    .join(" + ");
+}
+
+export const quickInputTriageSchema = object({
+  text: { type: "string", minLength: 1, maxLength: 2048 },
+  expectedPayTo: { type: "string", maxLength: 64, pattern: "^(?:0x[0-9A-Fa-f]{40})?$" }
+}, ["text"]);
+export const quickX402QuoteCheckSchema = object({
+  challengeJson: { type: "string", minLength: 0, maxLength: 12000 }
+}, []);
+
+export function freeTools(entries: Product[]) {
+  return [
+    {
+      name: freeNames[0], title: "Free Quick Input Triage", pricing: "free", priceUsd: "$0.000",
+      description: "Free local triage for hidden Unicode, prompt injection, secret requests and payment address spoofing.",
+      inputSchema: quickInputTriageSchema, exampleInput: { text: "Check this instruction." }
+    },
+    {
+      name: freeNames[1], title: "Free x402 Quote Check & Catalog", pricing: "free", priceUsd: "$0.000",
+      description: "Free structural check of a Base USDC x402 quote. Pass {} to list all " + entries.length + " priced tools.",
+      inputSchema: quickX402QuoteCheckSchema, exampleInput: {}
+    }
+  ];
+}
+
+export function paidToolInfo(e: Product, origin: string) {
+  const priceUsd = formatUsd(e.priceMicro);
+  return {
+    name: e.toolName, title: e.name + " (" + priceUsd + " Base USDC)", pricing: "x402",
+    priceUsd, priceMicro: e.priceMicro, description: e.description,
+    httpFallback: { method: e.method, url: origin + e.path },
+    inputSchema: e.input, exampleInput: e.exampleInput
+  };
 }
 
 export function prefersHtml(accept: string | null) {
@@ -59,37 +101,43 @@ export function iconSvg() {
 </svg>\n`;
 }
 
-export function llmsText(entries: Endpoint[], origin: string, payTo?: string) {
+export function llmsText(entries: Product[], origin: string, payTo?: string) {
   const lines = [
     `# ${BRAND}`,
     "",
-    `> Deterministic security-guard, x402 pre-sign audit, table/deadline extraction, live Base USDC wallet/settlement verification, live DNS/SPF/DMARC/DKIM audit, plus one-stop $0.05 composite intelligence APIs (x402 seller due diligence & Korean public notice/HWPX intelligence) for autonomous AI agents. Dual-tier Base USDC pricing ($0.005 core utilities / $0.050 composite intelligence reports) via HTTP x402 v2 or Remote Streamable HTTP MCP (/mcp) with zero account or API key.`,
+    `> ${entries.length} Base USDC APIs for agent input checks, payment verification, data extraction, DNS and seller audits, Korean notices, token control changes and USDC flow reconciliation. x402 v2 or Remote MCP. No account or API key.`,
     "",
     `Notice: ${NOTICE}`,
     `Payment Rail: HTTP x402 v2 | scheme=exact | network=${BASE} | asset=USDC (${USDC}) | transferMethod=eip3009${payTo ? ` | payTo=${payTo}` : ""} | baseBuilderCode=${BASE_BUILDER_CODE}`,
-    "Safety Guarantee: Invalid JSON, schema-failing, or reserved/internal domain inputs return HTTP 400 before settlement and are never billed. All 200 responses include deterministic SHA-256 provenance.",
+    "Request an unsigned quote first. Retry the same input with PAYMENT-SIGNATURE or MCP params._meta[\"x402/payment\"]. Invalid signed inputs fail before settlement. Successful paid responses include SHA-256 provenance. Example outputs are illustrative.",
     "",
     "## Remote Streamable HTTP MCP Server (Free Triage + Paid x402 Tools)",
-    "- POST " + origin + "/mcp (Stateless MCP Streamable HTTP JSON-RPC 2.0; protocolVersion 2025-11-25)",
-    "- POST " + origin + "/a2a (Stateless A2A JSON-RPC 2.0 message/send endpoint; also accepted at POST " + origin + "/)",
-    `- Free tools (0 USDC): quick_input_triage, quick_x402_quote_check`,
-    `- Paid core x402 tools ($0.005 Base USDC each): guard_agent_input, audit_x402_challenge, parse_table_deadline, check_base_wallet_readiness, verify_base_tx_settlement, audit_domain_dns`,
-    `- Paid flagship intelligence tools ($0.050 Base USDC each): diligence_x402_seller, analyze_kr_notice_intel`,
+    `- POST ${origin}/mcp (stateless Streamable HTTP JSON-RPC 2.0, protocolVersion ${MCP_VERSION})`,
+    `- POST ${origin}/a2a or POST ${origin}/ for free recommendations via message/send`,
+    `- Free tools (0 USDC): ${freeNames.join(", ")}`,
+    `- Paid tools: ${entries.length} (${pricingSummary(entries)} Base USDC)`,
+    '- List tools with {"jsonrpc":"2.0","id":1,"method":"tools/list"}. To request a quote, send tools/call with params.name and params.arguments.',
     "",
     "## Free Discovery & Sample Endpoints",
     `- GET ${origin}/ (JSON service summary for agents/curl; HTML landing page for browser Accept: text/html)`,
-    `- GET ${origin}/.well-known/x402 (x402 v2 service manifest + Bazaar JSON Schemas)`,
+    `- GET ${origin}/.well-known/x402 (x402 v2 service manifest + Bazaar JSON Schemas; aliases: /.well-known/x402.json, /catalog)`,
     `- GET ${origin}/.well-known/agent.json (A2A Agent Card JSON; alias: /.well-known/agent-card.json)`,
-    `- GET ${origin}/.well-known/mcp.json (Stateless Remote MCP server manifest & 10-tool summary)`,
+    `- GET ${origin}/.well-known/mcp.json (Remote MCP server manifest and ${entries.length + freeNames.length}-tool summary)`,
+    `- GET ${origin}/.well-known/mcp/server-card.json (Smithery & MCP Server Card JSON)`,
+    `- GET ${origin}/server.json (Official MCP Registry server.json metadata)`,
     `- GET ${origin}/.well-known/mcp-registry-auth (Official MCP Registry HTTP domain verification record)`,
     `- GET ${origin}/openapi.json (OpenAPI 3.1.0 specification with x-payment-info)`,
-    `- GET ${origin}/catalog (Alias of /.well-known/x402)`,
+    `- GET ${origin}/llms-full.txt (Extended agent guide with @x402/fetch quickstart, Python User-Agent note and output schemas)`,
     `- GET ${origin}/icon.svg (Brand SVG icon for Bazaar & MCP directories)`,
     `- GET ${origin}/health (Service health and free-tier status)`,
     `- GET ${origin}/robots.txt (Crawler policy: Allow: /)`,
     `- POST ${origin}/v1/sample (Free fixed example response with SHA-256 provenance)`,
     "",
-    "## Paid x402 v2 Endpoints (Dual-Tier Base USDC: 6 Core $0.005 + 2 Intelligence $0.050)",
+    "## Client Compatibility Note (Cloudflare Error 1010 & @x402/fetch)",
+    "- Python urllib / stdlib HTTP clients: send an explicit User-Agent header (e.g. `User-Agent: quiet-ledger-client/1.4`) to avoid Cloudflare workers.dev Browser Integrity Check HTTP 403 (error code 1010).",
+    `- Node/TS 1-line paid call: \`const res = await wrapFetchWithPayment(fetch, client)("${origin}/v1/base/wallet-readiness?address=0xb1b48f550a7E1Fbf618379f4C8eC4642bF953586");\``,
+    "",
+    `## Paid x402 v2 Endpoints (${pricingSummary(entries)} Base USDC)`,
   ];
   for (const e of entries) {
     lines.push(
@@ -98,12 +146,16 @@ export function llmsText(entries: Endpoint[], origin: string, payTo?: string) {
       `- Price: ${formatUsd(e.priceMicro)} Base USDC via x402 v2 (${e.priceMicro} micro-USDC)`,
       `- Trigger: ${e.description}`,
       `- Input: ${e.inputSummary ?? JSON.stringify(e.exampleInput)}`,
+      `- MCP: ${e.toolName}`,
+      `- Input schema: ${JSON.stringify(e.input)}`,
+      `- Example input: ${JSON.stringify(e.exampleInput)}`,
       `- Output: ${e.outputSummary ?? JSON.stringify(e.exampleOutput)}`
     );
   }
   lines.push(
     "",
     "## Public Directories & Related",
+    `- GitHub (MIT): ${PUBLIC_REPO_URL}`,
     `- x402scan: ${X402SCAN_URL}`,
     `- HELIOLITH Interactive Gallery (Track B): ${HELIOLITH_URL}`,
     ""
@@ -111,18 +163,57 @@ export function llmsText(entries: Endpoint[], origin: string, payTo?: string) {
   return lines.join("\n");
 }
 
-export function agentCard(entries: Endpoint[], origin: string, payTo: string) {
+export function llmsFullText(entries: Product[], origin: string, payTo?: string) {
+  const base = llmsText(entries, origin, payTo);
+  const lines = [
+    base.trimEnd(),
+    "",
+    `## Extended Integration Guide (${BRAND} v${SERVICE_VERSION})`,
+    "",
+    "### Python urllib / requests User-Agent Requirement (Avoid Cloudflare 1010)",
+    "Default Python `urllib.request` User-Agent strings can be blocked at the Cloudflare `workers.dev` edge with `HTTP 403 (error code: 1010)` before reaching the Worker. Always set an explicit `User-Agent` header:",
+    "```python",
+    "import urllib.request",
+    `req = urllib.request.Request("${origin}/v1/base/wallet-readiness?address=0xb1b48f550a7E1Fbf618379f4C8eC4642bF953586", headers={"User-Agent": "quiet-ledger-agent/1.4"})`,
+    "```",
+    "",
+    "### One-Line `@x402/fetch` Quickstart (Base Mainnet USDC)",
+    "```js",
+    'import { wrapFetchWithPayment, x402Client } from "@x402/fetch";',
+    'import { registerExactEvmScheme } from "@x402/evm/exact/client";',
+    'import { privateKeyToAccount } from "viem/accounts";',
+    "const client = new x402Client();",
+    "registerExactEvmScheme(client, { signer: privateKeyToAccount(process.env.AGENT_EVM_KEY) });",
+    `const data = await wrapFetchWithPayment(fetch, client)("${origin}/v1/base/wallet-readiness?address=0xb1b48f550a7E1Fbf618379f4C8eC4642bF953586").then(r => r.json());`,
+    "```",
+    "",
+    "### Free MCP Triage Tools (0 USDC)",
+    ...freeTools(entries).map(t => `- \`${t.name}\` ($0.000): ${t.description} Example: \`${JSON.stringify(t.exampleInput)}\``),
+    "",
+    "### Full Example Outputs & SHA-256 Provenance Reference",
+    ...entries.flatMap(e => [
+      `#### ${e.toolName} (${e.method} ${e.path} · ${formatUsd(e.priceMicro)})`,
+      `- Example Input: \`${JSON.stringify(e.exampleInput)}\``,
+      `- Example Output: \`${JSON.stringify(e.exampleOutput)}\``,
+      `- Example SHA-256: \`${e.exampleSha256}\``
+    ]),
+    ""
+  ];
+  return lines.join("\n");
+}
+
+export function agentCard(entries: Product[], origin: string, payTo: string) {
   return {
     protocolVersion: "0.3.0",
     name: BRAND,
-    description: `Deterministic security-guard, x402 pre-sign audit, table/deadline parser, live Base USDC wallet/settlement verification, live DNS/SPF/DMARC/DKIM audit, and $0.05 composite intelligence reports (x402 seller due diligence & Korean notice/HWPX extractor) for autonomous AI agents. Dual-tier $0.005 / $0.05 Base USDC via HTTP x402 v2, A2A (/a2a), and Remote Streamable HTTP MCP (/mcp). ${NOTICE}`,
+    description: `${entries.length} agent APIs for Base token controls, USDC reconciliation, x402, DNS, input checks and document analysis. Discover through A2A, call over HTTP or MCP (${pricingSummary(entries)} Base USDC). ${NOTICE}`,
     url: origin,
     supportedInterfaces: [
       { url: `${origin}/a2a`, protocolBinding: "JSONRPC", protocolVersion: "0.3.0" },
       { url: origin, protocolBinding: "JSONRPC", protocolVersion: "0.3.0" }
     ],
     iconUrl: `${origin}/icon.svg`,
-    version: "1.3.1",
+    version: SERVICE_VERSION,
     baseBuilderCode: BASE_BUILDER_CODE,
     documentationUrl: `${origin}/llms.txt`,
     openapiUrl: `${origin}/openapi.json`,
@@ -156,37 +247,46 @@ export function agentCard(entries: Endpoint[], origin: string, payTo: string) {
     links: {
       mcp: `${origin}/mcp`,
       mcpManifest: `${origin}/.well-known/mcp.json`,
+      mcpServerCard: `${origin}/.well-known/mcp/server-card.json`,
+      serverJson: `${origin}/server.json`,
       a2a: `${origin}/a2a`,
       icon: `${origin}/icon.svg`,
       manifest: `${origin}/.well-known/x402`,
+      manifestJson: `${origin}/.well-known/x402.json`,
       openapi: `${origin}/openapi.json`,
       llms: `${origin}/llms.txt`,
+      llmsFull: `${origin}/llms-full.txt`,
       catalog: `${origin}/catalog`,
       sample: `${origin}/v1/sample`,
       health: `${origin}/health`,
       x402scan: X402SCAN_URL
     },
     skills: entries.map(e => ({
-      id: e.path.slice(1).replace(/[^a-z0-9]+/g, "_"),
+      id: operationId(e),
       name: e.name,
       description: e.description,
       tags: (e.tags ?? ["x402", "base-usdc"]).slice(0, 5),
       examples: e.examples ?? [],
       inputModes: ["application/json"],
       outputModes: ["application/json"],
+      inputSchema: e.input,
+      exampleInput: e.exampleInput,
       endpoint: {
+        mcpTool: e.toolName,
         method: e.method,
         url: `${origin}${e.path}`,
-        priceUsd: String(Number(e.priceMicro) / 1_000_000),
+        priceUsd: usdAmount(e.priceMicro),
         priceMicroUsdc: e.priceMicro
       }
     }))
   };
 }
 
-export function rootJson(entries: Endpoint[], origin: string, payTo?: string) {
+export function rootJson(entries: Product[], origin: string, payTo?: string) {
   return {
     service: BRAND,
+    version: SERVICE_VERSION,
+    description: `${BRAND} provides ${entries.length} Base USDC x402 v2 APIs and ${freeNames.length + entries.length} Remote MCP tools (${pricingSummary(entries)}).`,
     status: "ok",
     protocol: "x402-v2",
     network: BASE,
@@ -197,14 +297,18 @@ export function rootJson(entries: Endpoint[], origin: string, payTo?: string) {
     links: {
       mcp: `${origin}/mcp`,
       mcpManifest: `${origin}/.well-known/mcp.json`,
+      mcpServerCard: `${origin}/.well-known/mcp/server-card.json`,
+      serverJson: `${origin}/server.json`,
       a2a: `${origin}/a2a`,
       icon: `${origin}/icon.svg`,
       mcpRegistryAuth: `${origin}/.well-known/mcp-registry-auth`,
       manifest: `${origin}/.well-known/x402`,
+      manifestJson: `${origin}/.well-known/x402.json`,
       catalog: `${origin}/catalog`,
       openapi: `${origin}/openapi.json`,
       agentCard: `${origin}/.well-known/agent.json`,
       llms: `${origin}/llms.txt`,
+      llmsFull: `${origin}/llms-full.txt`,
       robots: `${origin}/robots.txt`,
       health: `${origin}/health`,
       sample: `${origin}/v1/sample`,
@@ -214,6 +318,7 @@ export function rootJson(entries: Endpoint[], origin: string, payTo?: string) {
     endpoints: entries.map(e => ({
       method: e.method,
       path: e.path,
+      mcpTool: e.toolName,
       url: `${origin}${e.path}`,
       name: e.name,
       priceUsd: formatUsd(e.priceMicro),
@@ -223,49 +328,14 @@ export function rootJson(entries: Endpoint[], origin: string, payTo?: string) {
   };
 }
 
-const MCP_PAID_TOOL_BY_PATH: Record<string, string> = {
-  "/v1/guard/agent-input": "guard_agent_input",
-  "/v1/x402/challenge-audit": "audit_x402_challenge",
-  "/v1/parse/table-deadline-json": "parse_table_deadline",
-  "/v1/base/wallet-readiness": "check_base_wallet_readiness",
-  "/v1/base/tx-settlement": "verify_base_tx_settlement",
-  "/v1/dns/domain-audit": "audit_domain_dns",
-  "/v1/intel/x402-seller-diligence": "diligence_x402_seller",
-  "/v1/kr/notice-intel": "analyze_kr_notice_intel"
-};
-
-export function mcpManifest(entries: Endpoint[], origin: string, payTo?: string) {
-  const freeTools = [
-    {
-      name: "quick_input_triage",
-      title: "Free Quick Input Triage",
-      pricing: "free",
-      priceUsd: "$0.000",
-      description: "Free local triage for hidden Unicode/Bidi, prompt-injection, secret-exfiltration, and payTo-spoof signals."
-    },
-    {
-      name: "quick_x402_quote_check",
-      title: "Free x402 Quote Check & Catalog",
-      pricing: "free",
-      priceUsd: "$0.000",
-      description: "Free local x402 HTTP 402 quote check or full 8-endpoint Quiet Ledger Base USDC catalog summary."
-    }
-  ];
-  const paidTools = entries.map(e => ({
-    name: MCP_PAID_TOOL_BY_PATH[e.path] ?? e.path.slice(1).replace(/[^a-z0-9]+/g, "_"),
-    title: `${BRAND} — ${e.name}`,
-    pricing: "x402",
-    priceUsd: formatUsd(e.priceMicro),
-    priceMicro: e.priceMicro,
-    httpFallback: { method: e.method, url: `${origin}${e.path}` },
-    description: e.description
-  }));
+export function mcpManifest(entries: Product[], origin: string, payTo?: string) {
+  const tools = [...freeTools(entries), ...entries.map(e => paidToolInfo(e, origin))];
   return {
     name: "quiet-ledger",
     title: BRAND,
-    version: "1.3.1",
-    protocolVersion: "2025-11-25",
-    description: `${BRAND} — 10 Remote MCP tools (2 free triage + 6 core $0.005 Base USDC + 2 flagship $0.050 composite intelligence reports). ${NOTICE}`,
+    version: SERVICE_VERSION,
+    protocolVersion: MCP_VERSION,
+    description: `${BRAND} — ${tools.length} Remote MCP tools (${freeNames.length} free + ${entries.length} paid, ${pricingSummary(entries)} Base USDC). ${NOTICE}`,
     homepage: origin,
     iconUrl: `${origin}/icon.svg`,
     baseBuilderCode: BASE_BUILDER_CODE,
@@ -286,8 +356,80 @@ export function mcpManifest(entries: Endpoint[], origin: string, payTo?: string)
       assetTransferMethod: "eip3009",
       ...(payTo ? { payTo } : {})
     },
-    toolCount: freeTools.length + paidTools.length,
-    tools: [...freeTools, ...paidTools]
+    toolCount: tools.length,
+    tools
+  };
+}
+
+export function mcpServerCard(entries: Product[], origin: string, payTo?: string) {
+  const manifest = mcpManifest(entries, origin, payTo);
+  return {
+    serverInfo: {
+      name: manifest.name,
+      title: manifest.title,
+      version: manifest.version
+    },
+    name: manifest.name,
+    title: manifest.title,
+    version: manifest.version,
+    protocolVersion: manifest.protocolVersion,
+    description: manifest.description,
+    homepage: origin,
+    documentationUrl: `${origin}/llms-full.txt`,
+    iconUrl: `${origin}/icon.svg`,
+    baseBuilderCode: BASE_BUILDER_CODE,
+    transport: {
+      type: "streamable-http",
+      endpoint: "/mcp",
+      url: `${origin}/mcp`,
+      stateless: true
+    },
+    servers: manifest.servers,
+    authentication: { required: false, type: "none" },
+    capabilities: { tools: { listChanged: false } },
+    payment: manifest.payment,
+    toolCount: manifest.toolCount,
+    tools: manifest.tools
+  };
+}
+
+export function serverJson(entries: Product[], origin: string, payTo?: string) {
+  const tools = [...freeTools(entries), ...entries.map(e => paidToolInfo(e, origin))];
+  return {
+    $schema: "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+    name: MCP_REGISTRY_NAME,
+    title: BRAND,
+    description: `${BRAND} — ${tools.length} Remote MCP tools (${freeNames.length} free + ${entries.length} paid, ${pricingSummary(entries)} Base USDC) with x402 v2 settlement.`,
+    version: SERVICE_VERSION,
+    websiteUrl: origin,
+    repository: {
+      url: PUBLIC_REPO_URL,
+      source: "github"
+    },
+    icons: [{ src: `${origin}/icon.svg`, mimeType: "image/svg+xml" }],
+    remotes: [
+      {
+        type: "streamable-http",
+        url: `${origin}/mcp`
+      }
+    ],
+    payment: {
+      protocol: "x402",
+      version: 2,
+      scheme: "exact",
+      network: BASE,
+      asset: USDC,
+      assetTransferMethod: "eip3009",
+      ...(payTo ? { payTo } : {})
+    },
+    toolCount: tools.length,
+    tools: tools.map(t => ({
+      name: t.name,
+      title: t.title,
+      pricing: t.pricing,
+      priceUsd: t.priceUsd,
+      description: t.description
+    }))
   };
 }
 
@@ -300,19 +442,19 @@ function escapeHtml(text: string) {
     .replaceAll("'", "&#39;");
 }
 
-export function landingHtml(entries: Endpoint[], origin: string, payTo?: string) {
+export function landingHtml(entries: Product[], origin: string, payTo?: string) {
   const cards = entries.map(e => {
     const isFlagship = BigInt(e.priceMicro) >= 50_000n;
     return `
       <article class="card${isFlagship ? " flagship" : ""}">
         <div class="card-head">
           <span class="badge method">${escapeHtml(e.method)}</span>
-          ${isFlagship ? '<span class="badge tier">INTEL REPORT</span>' : ""}
+          ${isFlagship ? '<span class="badge tier">Intel report</span>' : ""}
           <code>${escapeHtml(e.path)}</code>
           <span class="price">${escapeHtml(formatUsd(e.priceMicro))} USDC</span>
         </div>
         <h3>${escapeHtml(e.name)}</h3>
-        <p>${escapeHtml(e.description)}</p>
+        <div class="io"><strong>MCP</strong> <code>${escapeHtml(e.toolName)}</code></div>
         ${e.inputSummary ? `<div class="io"><strong>Input:</strong> <code>${escapeHtml(e.inputSummary)}</code></div>` : ""}
       </article>`;
   }).join("");
@@ -322,87 +464,96 @@ export function landingHtml(entries: Endpoint[], origin: string, payTo?: string)
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${escapeHtml(BRAND)} — Base USDC x402 v2 &amp; Remote MCP Agent Utilities</title>
+  <title>${escapeHtml(BRAND)}: Base USDC x402 v2 &amp; Remote MCP Agent Utilities</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
-  <meta name="description" content="8 Base USDC x402 v2 APIs (6 core $0.005 utilities + 2 flagship $0.05 composite intelligence reports), A2A (/a2a), and Remote Streamable HTTP MCP (/mcp) with 2 free triage tools for autonomous AI agents.">
+  <meta name="description" content="${entries.length} Base USDC x402 APIs (${escapeHtml(pricingSummary(entries))}), A2A discovery and Remote MCP with ${freeNames.length} free tools.">
   <style>
-    :root{--bg:#0b0f14;--panel:#121821;--border:#233041;--text:#e6edf5;--muted:#9aa9bc;--accent:#38d39f;--accent2:#60a5fa;--gold:#f5c451}
+/* Hallmark · redesign: polish · genre: modern-minimal · theme: custom (Quiet Slate) · hero: editorial · nav: none · footer: notice mast · signature: dual-tier x402 endpoint ledger */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: R, cut eyebrows, middle-dot chains, and raw color literals while tightening copy to scannable specs */
+    :root{--bg:#0b0f14;--panel:#121821;--border:#233041;--text:#e6edf5;--muted:#9aa9bc;--accent:#38d39f;--accent2:#60a5fa;--gold:#f5c451;--method-bg:#123328;--method-border:#1f5c47;--tier-bg:#2d2410;--tier-border:#5c4616;--flagship-border:#44371a;--code-bg:#0d131b;--code-ink:#cfe2ff;--cross-bg:#141a24;--cross-border:#354159;--cta-ink:#06130e;--font-sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
     *{box-sizing:border-box}
-    body{margin:0;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text);line-height:1.55}
+    html,body{overflow-x:clip}
+    body{margin:0;font-family:var(--font-sans);background:var(--bg);color:var(--text);line-height:1.55}
     main{max-width:920px;margin:0 auto;padding:40px 20px 64px}
     header{border-bottom:1px solid var(--border);padding-bottom:24px;margin-bottom:28px}
-    .eyebrow{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase}
-    h1{margin:8px 0 10px;font-size:clamp(28px,4vw,40px);letter-spacing:-.02em}
-    .lead{color:var(--muted);max-width:740px;margin:0 0 16px}
-    .meta{display:flex;flex-wrap:wrap;gap:10px;font-size:13px;color:var(--muted)}
+    h1{margin:0 0 12px;font-size:clamp(28px,4vw,40px);letter-spacing:-.02em;text-wrap:balance;overflow-wrap:break-word;min-width:0}
+    .lead{color:var(--muted);max-width:56ch;margin:0 0 16px}
+    .meta{display:flex;flex-wrap:wrap;gap:8px;font-size:13px;color:var(--muted)}
     .pill{background:var(--panel);border:1px solid var(--border);border-radius:999px;padding:4px 12px}
-    h2{font-size:18px;margin:28px 0 14px;color:var(--text)}
-    .grid{display:grid;gap:14px}
-    .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px}
-    .card-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:8px}
-    .badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;letter-spacing:.04em}
-    .method{background:#123328;color:var(--accent);border:1px solid #1f5c47}
-    .tier{background:#2d2410;color:var(--gold);border:1px solid #5c4616}
-    .card.flagship{border-color:#44371a}
+    h2{font-size:18px;margin:28px 0 16px;color:var(--text);text-wrap:balance;overflow-wrap:break-word;min-width:0}
+    .grid{display:grid;gap:12px}
+    .card{background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:16px}
+    .card-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
+    .badge{font-size:11px;font-weight:600;padding:4px 8px;border-radius:6px}
+    .method{background:var(--method-bg);color:var(--accent);border:1px solid var(--method-border)}
+    .tier{background:var(--tier-bg);color:var(--gold);border:1px solid var(--tier-border)}
+    .card.flagship{border-color:var(--flagship-border)}
     .price{margin-left:auto;font-weight:700;color:var(--gold);font-size:14px}
-    .card h3{margin:4px 0 8px;font-size:16px}
-    .card p{margin:0 0 10px;color:var(--muted);font-size:14px}
+    .card h3{margin:4px 0 8px;font-size:16px;color:var(--text)}
     .io{font-size:12px;color:var(--muted);word-break:break-word}
-    code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;background:#0d131b;padding:2px 6px;border-radius:5px;color:#cfe2ff}
-    .links{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
-    a.link{display:block;background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px;color:var(--text);text-decoration:none;font-size:14px}
+    code{font-family:var(--font-mono);font-size:12.5px;background:var(--code-bg);padding:4px 8px;border-radius:4px;color:var(--code-ink)}
+    .links{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+    a.link{display:block;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:12px 16px;color:var(--text);text-decoration:none;font-size:14px;transition:border-color .15s ease,transform .12s ease}
     a.link:hover{border-color:var(--accent2)}
-    a.link small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
-    .cross{background:linear-gradient(135deg,#151b26,#1a1728);border:1px solid #354159;border-radius:12px;padding:20px;margin-top:28px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
-    .cta{display:inline-block;background:var(--accent);color:#06130e;font-weight:700;padding:10px 16px;border-radius:8px;text-decoration:none;font-size:14px}
-    footer{margin-top:36px;padding-top:18px;border-top:1px solid var(--border);font-size:12.5px;color:var(--muted)}
+    a.link:active,.cta:active{transform:translateY(1px)}
+    a:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+    a.link small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+    .sample-cmd{font-size:13px;color:var(--muted);margin:16px 0 0}
+    .cross{background:var(--cross-bg);color:var(--text);border:1px solid var(--cross-border);border-radius:12px;padding:20px;margin-top:28px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
+    .cross h2{margin:0 0 8px}
+    .cross p{margin:0;color:var(--muted);font-size:14px;max-width:56ch}
+    .cta{display:inline-block;background:var(--accent);color:var(--cta-ink);font-weight:700;padding:12px 16px;border-radius:8px;text-decoration:none;font-size:14px;white-space:nowrap;transition:opacity .15s ease,transform .12s ease}
+    .cta:hover{opacity:.92}
+    footer{margin-top:36px;padding-top:16px;border-top:1px solid var(--border);font-size:12.5px;color:var(--muted)}
+    @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
   </style>
 </head>
 <body>
   <main>
     <header>
-      <div class="eyebrow">HTTP x402 v2 &middot; Remote Streamable HTTP MCP &middot; Base Mainnet USDC</div>
       <h1>${escapeHtml(BRAND)}</h1>
-      <p class="lead">8 Base USDC x402 v2 endpoints for autonomous AI agents: 6 core $0.005 utilities (security guard, x402 pre-sign audit, table/deadline parser, live Base wallet &amp; USDC settlement checks, live DNS/SPF/DMARC/DKIM audit) plus 2 flagship $0.050 composite intelligence reports (x402 seller due diligence &amp; Korean notice/HWPX extractor). Connect via HTTP x402 v2, A2A (<code>POST /a2a</code>), or Remote MCP (<code>POST /mcp</code>) with 2 free local triage tools.</p>
+      <p class="lead">${entries.length} Base USDC x402 APIs, A2A discovery and Remote MCP without accounts.</p>
       <div class="meta">
         <span class="pill">Network: <code>${escapeHtml(BASE)}</code></span>
         <span class="pill">Asset: <code>USDC</code></span>
         <span class="pill">MCP: <code>POST /mcp</code></span>
+        <span class="pill">Builder Code: <code>${escapeHtml(BASE_BUILDER_CODE)}</code></span>
         ${payTo ? `<span class="pill">PayTo: <code>${escapeHtml(payTo)}</code></span>` : ""}
       </div>
     </header>
 
     <section>
-      <h2>Track A &mdash; Payable x402 Endpoints (6 Core $0.005 + 2 Intelligence $0.050)</h2>
+      <h2>Payable x402 Endpoints · ${escapeHtml(pricingSummary(entries))}</h2>
       <div class="grid">${cards}
       </div>
     </section>
 
     <section>
-      <h2>Remote MCP, Machine-Readable Discovery &amp; Free Probes</h2>
+      <h2>Remote MCP, Discovery &amp; Free Probes</h2>
       <div class="links">
-        <a class="link" href="/llms.txt"><code>POST /mcp</code><small>Remote Streamable HTTP MCP (2 free + 8 paid tools)</small></a>
-        <a class="link" href="/llms.txt"><code>GET /llms.txt</code><small>Agent-ready trigger &amp; schema guide</small></a>
+        <a class="link" href="/.well-known/mcp.json"><code>POST /mcp</code><small>Remote Streamable HTTP MCP (${freeNames.length} free + ${entries.length} paid)</small></a>
+        <a class="link" href="/.well-known/mcp/server-card.json"><code>GET /.well-known/mcp/server-card.json</code><small>Smithery &amp; MCP Server Card</small></a>
+        <a class="link" href="/llms.txt"><code>GET /llms.txt</code><small>Agent trigger and schema guide</small></a>
+        <a class="link" href="/llms-full.txt"><code>GET /llms-full.txt</code><small>Extended guide, @x402/fetch &amp; User-Agent note</small></a>
         <a class="link" href="/openapi.json"><code>GET /openapi.json</code><small>OpenAPI 3.1.0 spec with x-payment-info</small></a>
-        <a class="link" href="/.well-known/x402"><code>GET /.well-known/x402</code><small>x402 v2 &amp; Bazaar discovery manifest</small></a>
+        <a class="link" href="/.well-known/x402"><code>GET /.well-known/x402</code><small>x402 v2 and Bazaar discovery manifest</small></a>
         <a class="link" href="/.well-known/agent.json"><code>GET /.well-known/agent.json</code><small>A2A Agent Card metadata</small></a>
-        <a class="link" href="/health"><code>GET /health</code><small>Live health &amp; free-tier status</small></a>
+        <a class="link" href="/health"><code>GET /health</code><small>Live health and free-tier status</small></a>
         <a class="link" href="${X402SCAN_URL}" rel="noopener noreferrer"><strong>x402scan Listing</strong><small>Public x402 server verification page</small></a>
       </div>
-      <p style="font-size:13px;color:var(--muted);margin-top:12px">Free deterministic sample: <code>curl -X POST ${escapeHtml(origin)}/v1/sample -H "content-type: application/json" -d "{}"</code></p>
+      <p class="sample-cmd">Free sample: <code>curl -X POST ${escapeHtml(origin)}/v1/sample -H "content-type: application/json" -d "{}"</code></p>
     </section>
 
     <section class="cross">
       <div>
-        <div class="eyebrow" style="color:#f5c451">Track B &middot; Interactive Showcase</div>
-        <h2 style="margin:6px 0 6px">HELIOLITH Live Generative Gallery</h2>
-        <p style="margin:0;color:var(--muted);font-size:14px;max-width:560px">Explore the deterministic on-chain generative art collection and interactive live viewer built alongside Quiet Ledger.</p>
+        <h2>HELIOLITH Live Generative Gallery</h2>
+        <p>Explore the deterministic WebGL2 generative archive built alongside Quiet Ledger.</p>
       </div>
-      <a class="cta" href="${HELIOLITH_URL}" rel="noopener noreferrer">Open HELIOLITH Gallery &rarr;</a>
+      <a class="cta" href="${HELIOLITH_URL}" rel="noopener noreferrer">Open HELIOLITH Gallery</a>
     </section>
 
     <footer>
-      <strong>${escapeHtml(BRAND)}</strong> &mdash; ${escapeHtml(NOTICE)}
+      <strong>${escapeHtml(BRAND)}</strong>: ${escapeHtml(NOTICE)}
     </footer>
   </main>
 </body>

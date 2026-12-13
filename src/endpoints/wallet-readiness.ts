@@ -142,7 +142,7 @@ export const walletReadiness: Endpoint = {
   path: "/v1/base/wallet-readiness",
   method: "GET",
   name: "Base wallet x402 readiness",
-  priceMicro: "5000",
+  priceMicro: "2000",
   description: "Use when an agent is about to send or receive Base USDC (x402 EIP-3009 or direct transfer) and needs one live on-chain check at a cited blockNumber for ETH and USDC balances, EOA vs contract vs EIP-7702 account type, Circle USDC isBlacklisted status, optional spender allowance, and exact x402 payment readiness.",
   source: "rpc:base-mainnet/wallet-readiness",
   version,

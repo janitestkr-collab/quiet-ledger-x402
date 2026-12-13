@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { endpoints, type Endpoint } from "./endpoints/index.ts";
-import { admit, Closed, initBudget, RateLimited, salesConfig, usage, type Env } from "./guards.ts";
+import { admit, cdpMonthlyUsage, Closed, initBudget, RateLimited, salesConfig, usage, type Env } from "./guards.ts";
 import { prepare } from "./product.ts";
 import { InvalidProductInput } from "./endpoints/fields.ts";
 import { baseHeaders, catalog, json, openApi } from "./protocol.ts";
@@ -9,17 +9,20 @@ import {
   DEFAULT_MCP_REGISTRY_AUTH,
   iconSvg,
   landingHtml,
+  llmsFullText,
   llmsText,
   mcpManifest,
+  mcpServerCard,
   prefersHtml,
   robotsText,
-  rootJson
+  rootJson,
+  serverJson
 } from "./discovery.ts";
 import { handleMcpRequest, isPaidMcpCall, readMcpJsonBody } from "./mcp.ts";
 import { handleA2aRequest } from "./a2a.ts";
 import { record } from "./schema.ts";
 import { initTelemetry, loadHashKey } from "./telemetry.ts";
-import { FreeTierCache, sell } from "./x402.ts";
+import { FreeTierCache, selectFacilitator, sell } from "./x402.ts";
 
 class InputError extends Error {}
 
@@ -82,7 +85,9 @@ async function handleStatic(request: Request, env: Env, url: URL): Promise<Respo
     if (prefersHtml(request.headers.get("accept"))) {
       return textResponse(landingHtml(endpoints, displayOrigin, cfg?.payTo), "text/html; charset=utf-8", {
         vary: "accept",
-        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'"
+        "referrer-policy": "no-referrer",
+        "x-frame-options": "DENY",
+        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
       });
     }
     return json(200, rootJson(endpoints, displayOrigin, cfg?.payTo), { vary: "accept" });
@@ -102,9 +107,23 @@ async function handleStatic(request: Request, env: Env, url: URL): Promise<Respo
     const cfg = optionalConfig(env);
     return textResponse(llmsText(endpoints, cfg?.origin ?? url.origin, cfg?.payTo), "text/plain; charset=utf-8");
   }
+  if (url.pathname === "/llms-full.txt") {
+    if (request.method !== "GET") return json(405, { error: "method_not_allowed" }, { allow: "GET" });
+    const cfg = optionalConfig(env);
+    return textResponse(llmsFullText(endpoints, cfg?.origin ?? url.origin, cfg?.payTo), "text/plain; charset=utf-8");
+  }
   if (url.pathname === "/icon.svg") {
     if (request.method !== "GET") return json(405, { error: "method_not_allowed" }, { allow: "GET" });
     return textResponse(iconSvg(), "image/svg+xml; charset=utf-8", { "cache-control": "public, max-age=86400" });
+  }
+  if (url.pathname === "/favicon.ico") {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return json(405, { error: "method_not_allowed" }, { allow: "GET, HEAD" });
+    }
+    return new Response(request.method === "HEAD" ? null : iconSvg(), {
+      status: 200,
+      headers: { ...baseHeaders({ "cache-control": "public, max-age=86400" }), "content-type": "image/svg+xml; charset=utf-8" }
+    });
   }
   if (url.pathname === "/.well-known/mcp-registry-auth") {
     if (request.method !== "GET") return json(405, { error: "method_not_allowed" }, { allow: "GET" });
@@ -116,6 +135,16 @@ async function handleStatic(request: Request, env: Env, url: URL): Promise<Respo
     const cfg = optionalConfig(env);
     return json(200, mcpManifest(endpoints, cfg?.origin ?? url.origin, cfg?.payTo), { "cache-control": "public, max-age=300" });
   }
+  if (url.pathname === "/.well-known/mcp/server-card.json") {
+    if (request.method !== "GET") return json(405, { error: "method_not_allowed" }, { allow: "GET" });
+    const cfg = optionalConfig(env);
+    return json(200, mcpServerCard(endpoints, cfg?.origin ?? url.origin, cfg?.payTo), { "cache-control": "public, max-age=300" });
+  }
+  if (url.pathname === "/server.json") {
+    if (request.method !== "GET") return json(405, { error: "method_not_allowed" }, { allow: "GET" });
+    const cfg = optionalConfig(env);
+    return json(200, serverJson(endpoints, cfg?.origin ?? url.origin, cfg?.payTo), { "cache-control": "public, max-age=300" });
+  }
   if (url.pathname === "/v1/sample") {
     if (request.method !== "POST") return json(405, { error: "method_not_allowed" }, { allow: "POST" });
     const demo = endpoints[0];
@@ -126,7 +155,7 @@ async function handleStatic(request: Request, env: Env, url: URL): Promise<Respo
   }
 
   const isAgentCard = ["/.well-known/agent.json", "/.well-known/agent-card.json"].includes(url.pathname);
-  const isCatalog = ["/.well-known/x402", "/catalog", "/openapi.json"].includes(url.pathname);
+  const isCatalog = ["/.well-known/x402", "/.well-known/x402.json", "/catalog", "/openapi.json"].includes(url.pathname);
   if (isAgentCard || isCatalog) {
     if (request.method !== "GET") return json(405, { error: "method_not_allowed" }, { allow: "GET" });
     let config;
@@ -167,8 +196,26 @@ export class SalesLedger extends DurableObject<Env> {
       if (url.pathname === "/health" && request.method === "GET") {
         admit(this.ctx.storage.sql, this.env, "paid");
         let sales = "closed";
-        try { salesConfig(this.env); sales = "free-only"; } catch { /* closed is a valid operator setting */ }
-        return json(200, { status: "ok", sales, budget: usage(this.ctx.storage.sql) });
+        let facilitator: Record<string, unknown> | undefined;
+        try {
+          const cfg = salesConfig(this.env);
+          sales = "free-only";
+          const cdpUsage = cdpMonthlyUsage(this.ctx.storage.sql);
+          facilitator = {
+            mode: cfg.facilitator.mode,
+            active: selectFacilitator(cfg, this.ctx.storage.sql),
+            cdpConfigured: cfg.facilitator.cdpConfigured,
+            cdpMonth: cdpUsage.month,
+            cdpMonthlyAttempts: cdpUsage.attempts,
+            cdpMonthlyCap: cfg.facilitator.cdpMonthlyCap
+          };
+        } catch { /* closed is a valid operator setting */ }
+        return json(200, {
+          status: "ok",
+          sales,
+          budget: usage(this.ctx.storage.sql),
+          ...(facilitator ? { facilitator } : {})
+        });
       }
       if (url.pathname === "/mcp" && request.method === "POST") {
         const body = await readMcpJsonBody(request);

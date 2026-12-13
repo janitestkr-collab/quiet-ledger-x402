@@ -1,13 +1,28 @@
 import type { Endpoint } from "./endpoints/index.ts";
-import { Closed, checkBudget, checkFreeTier, purchase, reserve, usage, RESERVE_CENTI, type salesConfig } from "./guards.ts";
+import { buildCdpJwt } from "./cdp-auth.ts";
+import {
+  CdpMonthlyCapReached,
+  cdpMonthlyUsage,
+  Closed,
+  checkBudget,
+  checkFreeTier,
+  purchase,
+  reserve,
+  reserveCdp,
+  usage,
+  RESERVE_CENTI,
+  type salesConfig
+} from "./guards.ts";
 import { canonical, prepare, receiptKey, reopen, seal } from "./product.ts";
-import { address, BASE, bazaar, encode, hash32, json, PAYAI, resource, seconds, terms } from "./protocol.ts";
+import { address, BASE, bazaar, CDP_BASE, CDP_HOST, encode, hash32, json, PAYAI, resource, seconds, terms } from "./protocol.ts";
 import { matches, record } from "./schema.ts";
 import { complete, count, digest } from "./telemetry.ts";
 
 export type Config = ReturnType<typeof salesConfig>;
+export type FacilitatorProvider = "payai" | "cdp";
 type Offer = ReturnType<typeof terms>;
 type ResourceInfo = ReturnType<typeof resource>;
+type PricedEndpoint = Endpoint & { toolName?: string };
 
 function equal(a: unknown, b: unknown) {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
@@ -80,6 +95,46 @@ async function remote(path: string, body?: object, id?: string) {
   return { ok: response.ok, status: response.status, value };
 }
 
+async function remoteCdp(path: "/verify" | "/settle", body: object, config: Config, id?: string) {
+  const f = config.facilitator;
+  const fullPath = "/platform/v2/x402" + path;
+  let jwt: string;
+  try {
+    jwt = await buildCdpJwt({
+      apiKeyId: f.cdpKeyId,
+      apiKeySecret: f.cdpKeySecret,
+      requestMethod: "POST",
+      requestHost: CDP_HOST,
+      requestPath: fullPath
+    });
+  } catch {
+    throw new Closed("facilitator_unavailable");
+  }
+  const response = await fetch(CDP_BASE + "/v2/x402" + path, {
+    method: "POST",
+    redirect: "manual",
+    signal: AbortSignal.timeout(8000),
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      authorization: `Bearer ${jwt}`,
+      ...(id ? { "idempotency-key": id } : {})
+    },
+    body: JSON.stringify(body)
+  });
+  if (response.status >= 300 && response.status < 400) throw new Closed("facilitator_redirect");
+  const value: unknown = await response.json();
+  if (!record(value)) throw new Closed("facilitator_unavailable");
+  return { ok: response.ok, status: response.status, value };
+}
+
+export function selectFacilitator(config: Config, sql: SqlStorage, now = Date.now()): FacilitatorProvider {
+  const f = config.facilitator;
+  if (f.mode === "payai" || !f.cdpConfigured) return "payai";
+  const used = cdpMonthlyUsage(sql, now).attempts;
+  return used < f.cdpMonthlyCap ? "cdp" : "payai";
+}
+
 // A single instance belongs to a SalesLedger Durable Object. Every claim, including
 // an in-flight or failed settlement, consumes one use before any asynchronous settlement I/O.
 export class FreeTierCache {
@@ -134,7 +189,7 @@ export type SettlementOutcome =
 
 export async function settleVerifiedPayment(params: {
   payment: NonNullable<ReturnType<typeof parsePaymentObject>>;
-  e: Endpoint;
+  e: PricedEndpoint;
   input: Record<string, unknown>;
   offer: Offer;
   item: ResourceInfo;
@@ -166,33 +221,67 @@ export async function settleVerifiedPayment(params: {
     };
   }
 
-  checkBudget(sql, config.budget);
+  let provider = selectFacilitator(config, sql);
+  if (provider === "payai") checkBudget(sql, config.budget);
   const body = { x402Version: 2, paymentPayload: payment, paymentRequirements: offer };
   let verify;
-  try { verify = await remote("/verify", body); }
-  catch (error) { freeTier.invalidate(); throw error; }
+  try {
+    verify = provider === "cdp" ? await remoteCdp("/verify", body, config) : await remote("/verify", body);
+  } catch (error) {
+    if (provider === "payai") freeTier.invalidate();
+    throw error;
+  }
   if (verify.value.isValid === false && verify.status < 500 && verify.status !== 429) {
     return { kind: "challenge", error: "payment_invalid" };
   }
   if (!verify.ok || verify.value.isValid !== true ||
       (verify.value.payer !== undefined && String(verify.value.payer).toLowerCase() !== payer)) {
-    freeTier.invalidate();
+    if (provider === "payai") freeTier.invalidate();
     throw new Closed("verification_unconfirmed");
   }
   count(sql, e.path, "verify_ok", offer.amount);
   const product = await prepare(e, input);
   const sealed = await seal(encryption, product);
-  const low = await freeTier.claim(config.payTo);
-  if (low && usage(sql).attempts * RESERVE_CENTI < 70_000) {
-    throw new Closed("unexplained_low_balance");
+
+  if (provider === "cdp") {
+    try {
+      reserveCdp(storage, config.facilitator.cdpMonthlyCap, nonceKey, requestKey);
+    } catch (err) {
+      if (!(err instanceof CdpMonthlyCapReached)) throw err;
+      // Concurrent request just hit the monthly free-tier cap (<=950): auto-fallback to PayAI.
+      provider = "payai";
+      checkBudget(sql, config.budget);
+      const fallbackVerify = await remote("/verify", body);
+      if (fallbackVerify.value.isValid === false && fallbackVerify.status < 500 && fallbackVerify.status !== 429) {
+        return { kind: "challenge", error: "payment_invalid" };
+      }
+      if (!fallbackVerify.ok || fallbackVerify.value.isValid !== true ||
+          (fallbackVerify.value.payer !== undefined && String(fallbackVerify.value.payer).toLowerCase() !== payer)) {
+        freeTier.invalidate();
+        throw new Closed("verification_unconfirmed");
+      }
+      const low = await freeTier.claim(config.payTo);
+      if (low && usage(sql).attempts * RESERVE_CENTI < 70_000) {
+        throw new Closed("unexplained_low_balance");
+      }
+      reserve(storage, config.budget, nonceKey, requestKey);
+    }
+  } else {
+    const low = await freeTier.claim(config.payTo);
+    if (low && usage(sql).attempts * RESERVE_CENTI < 70_000) {
+      throw new Closed("unexplained_low_balance");
+    }
+    reserve(storage, config.budget, nonceKey, requestKey);
   }
-  reserve(storage, config.budget, nonceKey, requestKey);
 
   // A lost reply may have moved funds. The durable reservation survives every exit below.
   let settled;
-  try { settled = await remote("/settle", body, nonceKey); }
-  catch {
-    freeTier.invalidate();
+  try {
+    settled = provider === "cdp"
+      ? await remoteCdp("/settle", body, config, nonceKey)
+      : await remote("/settle", body, nonceKey);
+  } catch {
+    if (provider === "payai") freeTier.invalidate();
     count(sql, e.path, "settle_fail", offer.amount);
     return { kind: "unavailable", error: "settlement_unconfirmed" };
   }
@@ -200,7 +289,7 @@ export async function settleVerifiedPayment(params: {
   if (!settled.ok || s.success !== true || s.errorReason || s.network !== BASE || String(s.payer).toLowerCase() !== payer ||
       typeof s.transaction !== "string" || !hash32.test(s.transaction) || /^0x0{64}$/i.test(s.transaction) ||
       (s.amount !== undefined && s.amount !== offer.amount)) {
-    freeTier.invalidate();
+    if (provider === "payai") freeTier.invalidate();
     count(sql, e.path, "settle_fail", offer.amount);
     if (s.success === false && s.transaction === "" && settled.status < 500 && settled.status !== 429 &&
         (s.errorReason === "insufficient_funds" || s.errorReason === "insufficient_balance")) {
@@ -220,7 +309,7 @@ export async function settleVerifiedPayment(params: {
   };
 }
 
-export async function sell(request: Request, e: Endpoint, config: Config, storage: DurableObjectStorage,
+export async function sell(request: Request, e: PricedEndpoint, config: Config, storage: DurableObjectStorage,
     key: CryptoKey, freeTier: FreeTierCache, readInput: () => Promise<Record<string, unknown>>) {
   const sql = storage.sql;
   const offer = terms(e, config.payTo);
@@ -234,7 +323,7 @@ export async function sell(request: Request, e: Endpoint, config: Config, storag
 
   const header = request.headers.get("payment-signature");
   if (header === null) {
-    checkBudget(sql, config.budget);
+    if (selectFacilitator(config, sql) === "payai") checkBudget(sql, config.budget);
     return challenge("Payment required");
   }
   const payment = parsePayment(header, offer, item, discovery);

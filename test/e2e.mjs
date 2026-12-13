@@ -78,13 +78,13 @@ test("v2 402 header and body advertise exactly the same Base USDC EIP-3009 terms
   assert.equal(mock.state.calls.length, 0);
 });
 
-test("manifest, catalog and Bazaar info validate against JSON Schema 2020-12 for all 8 dual-tier endpoints; planned slots stay dark", async () => {
+test("manifest, catalog and Bazaar info validate against JSON Schema 2020-12 for all 10 endpoints; planned slots stay dark", async () => {
   const resourcePattern = { type: "string", pattern: "^https://" };
   const schema = { type: "object", required: ["x402Version", "name", "homepage", "primaryResource", "payment", "items"],
     properties: { x402Version: { const: 2 }, name: { type: "string" }, homepage: resourcePattern, primaryResource: resourcePattern,
       payment: { type: "object", required: ["x402"], properties: { x402: { type: "object", required: ["primaryNetwork","asset","payTo"],
         properties: { primaryNetwork: { const: "eip155:8453" }, asset: { const: "USDC" }, payTo: { const: payTo } } } } },
-      items: { type: "array", minItems: 8, items: { type: "object", required: ["resource","type","x402Version","method","mimeType","description","accepts","extensions"],
+      items: { type: "array", minItems: 10, items: { type: "object", required: ["resource","type","x402Version","method","mimeType","description","accepts","extensions"],
         properties: { type: { const: "http" }, x402Version: { const: 2 }, method: { enum: ["GET","POST"] }, resource: resourcePattern,
           mimeType: { const: "application/json" }, description: { type: "string" }, accepts: { type: "array", minItems: 1 },
           extensions: { type: "object", required: ["bazaar"], properties: { bazaar: { type: "object" } } } } } } } };
@@ -94,17 +94,19 @@ test("manifest, catalog and Bazaar info validate against JSON Schema 2020-12 for
   assert.deepEqual(manifest.body, catalog.body);
   assert.equal(manifest.body.spec, "agent402-service-manifest/1");
   assert.equal(manifest.body.version, 1);
-  assert.equal(manifest.body.resourceCount, 8);
+  assert.equal(manifest.body.resourceCount, 10);
   assert.deepEqual(manifest.body.resources, manifest.body.items.map(e => e.resource));
   assert.deepEqual(manifest.body.items.map(it => [new URL(it.resource).pathname, it.method, it.accepts[0].amount]), [
     ["/v1/guard/agent-input", "POST", "5000"],
     ["/v1/x402/challenge-audit", "POST", "5000"],
     ["/v1/parse/table-deadline-json", "POST", "5000"],
-    ["/v1/base/wallet-readiness", "GET", "5000"],
+    ["/v1/base/wallet-readiness", "GET", "2000"],
     ["/v1/base/tx-settlement", "GET", "5000"],
     ["/v1/dns/domain-audit", "GET", "5000"],
     ["/v1/intel/x402-seller-diligence", "GET", "50000"],
-    ["/v1/kr/notice-intel", "POST", "50000"]
+    ["/v1/kr/notice-intel", "POST", "50000"],
+    ["/v1/base/token-diligence", "GET", "3000"],
+    ["/v1/base/usdc-flow-reconcile", "POST", "100000"]
   ]);
   for (const it of manifest.body.items) {
     const { info, schema: bSchema } = it.extensions.bazaar;
@@ -119,18 +121,19 @@ test("manifest, catalog and Bazaar info validate against JSON Schema 2020-12 for
   }
   assert.equal((await app.call("/v1/demo/text-length")).status, 404);
   for (const candidate of Object.keys(plannedPrices)) assert.equal((await app.call(candidate, "POST", {})).status, 404);
-  assert.throws(() => checkRegistry([{ ...endpoints[0], priceMicro: "4999" }]));
+  assert.throws(() => checkRegistry([{ ...endpoints[0], priceMicro: "999" }]));
   assert.throws(() => checkRegistry([{ ...endpoints[0], path: Object.keys(plannedPrices)[0], priceMicro: "10000" }]));
 });
 
-test("OpenAPI discovery advertises all 8 payable POST & GET operations, dual-tier $0.005/$0.05 prices and live schemas", async () => {
+test("OpenAPI discovery advertises all 10 payable POST & GET operations, fixed $0.002/$0.003/$0.005/$0.05/$0.10 prices and live schemas", async () => {
   const response = await app.call("/openapi.json");
   assert.equal(response.status, 200);
   const doc = response.body;
   assert.equal(doc.openapi, "3.1.0");
-  assert.equal(doc.info.version, "1.3.1");
+  assert.equal(doc.info.version, "1.4.1");
   assert.equal(doc.info.title, response.headers["x-service-brand"]);
-  assert.equal(doc.info.description, response.headers["x-service-notice"]);
+  assert.ok(doc.info.description.includes(response.headers["x-service-notice"]));
+  assert.ok(doc.info.description.includes("Base USDC x402 v2"));
   assert.deepEqual(doc.servers, [{ url: origin }]);
   assert.deepEqual(Object.keys(doc.paths).sort(), endpoints.map(e => e.path).sort());
   for (const e of endpoints) {
@@ -152,7 +155,7 @@ test("OpenAPI discovery advertises all 8 payable POST & GET operations, dual-tie
     const term = unpack(challenge.headers["payment-required"]).accepts[0];
     assert.equal(term.amount, e.priceMicro);
     assert.deepEqual(op["x-payment-info"].price, { mode: "fixed", currency: "USD", amount: String(Number(term.amount) / 1e6) });
-    assert.equal(op["x-payment-info"].price.amount, e.priceMicro === "50000" ? "0.05" : "0.005");
+    assert.equal(op["x-payment-info"].price.amount, { "2000": "0.002", "3000": "0.003", "5000": "0.005", "50000": "0.05", "100000": "0.1" }[e.priceMicro]);
     assert.equal(op.responses["402"].headers["PAYMENT-REQUIRED"].schema.type, "string");
     assert.ok(validator.validate(op.responses["200"].content["application/json"].schema,
       challenge.body.extensions.bazaar.info.output.example));
@@ -164,24 +167,25 @@ test("OpenAPI discovery advertises all 8 payable POST & GET operations, dual-tie
 test("free health, onboarding, icon, mcp-registry-auth, fixed sample, preflight and errors carry brand and notice", async () => {
   for (const [p, method, s] of [
     ["/health", "GET", 200], ["/llms.txt", "GET", 200], ["/robots.txt", "GET", 200],
-    ["/icon.svg", "GET", 200], ["/.well-known/mcp-registry-auth", "GET", 200], ["/.well-known/mcp.json", "GET", 200],
+    ["/icon.svg", "GET", 200], ["/favicon.ico", "GET", 200], ["/favicon.ico", "POST", 405],
+    ["/.well-known/mcp-registry-auth", "GET", 200], ["/.well-known/mcp.json", "GET", 200],
     ["/.well-known/mcp.json", "POST", 405],
     ["/v1/sample", "POST", 200], [route, "OPTIONS", 200], [route, "GET", 405], ["/unknown", "GET", 404]
   ]) {
     const r = await app.call(p, method); assert.equal(r.status, s, `${method} ${p}`); notice(r);
     if (p === "/llms.txt") assert.match(r.body, /AS-IS[\s\S]*\/v1\/sample/);
     if (p === "/robots.txt") assert.equal(r.body, "User-agent: *\nAllow: /\n");
-    if (p === "/icon.svg") { assert.match(r.headers["content-type"], /^image\/svg\+xml/); assert.ok(r.body.includes("<svg")); }
+    if (p === "/icon.svg" || (p === "/favicon.ico" && method === "GET")) { assert.match(r.headers["content-type"], /^image\/svg\+xml/); assert.ok(r.body.includes("<svg")); }
     if (p === "/.well-known/mcp-registry-auth") {
       assert.match(r.headers["content-type"], /^text\/plain/);
       assert.match(r.body.trim(), /^v=MCPv1; k=ed25519; p=[A-Za-z0-9+/=]+$/);
       assert.ok(Buffer.byteLength(r.body, "utf8") <= 4096);
     }
     if (p === "/.well-known/mcp.json" && method === "GET") {
-      assert.equal(r.body.version, "1.3.1");
+      assert.equal(r.body.version, "1.4.1");
       assert.equal(r.body.protocolVersion, "2025-11-25");
       assert.equal(r.body.servers[0].url, `${origin}/mcp`);
-      assert.equal(r.body.tools.length, 10);
+      assert.equal(r.body.tools.length, 12);
       assert.equal(r.body.baseBuilderCode, "bc_6pdsvjzd");
     }
     if (p === "/v1/sample") { assert.equal(r.body.data.verdict, "safe"); assert.equal(r.body.provenance.sha256, sha(r.body.data)); }
@@ -210,9 +214,9 @@ test("agent discovery routes: /llms.txt, /.well-known/agent.json, /robots.txt, a
   notice(card);
   assert.deepEqual(card.body, cardAlias.body);
   assert.equal(card.body.name, "Quiet Ledger");
-  assert.equal(card.body.version, "1.3.1");
+  assert.equal(card.body.version, "1.4.1");
   assert.equal(card.body.baseBuilderCode, "bc_6pdsvjzd");
-  assert.equal(card.body.skills.length, 8);
+  assert.equal(card.body.skills.length, 10);
   assert.equal(card.body.iconUrl, `${origin}/icon.svg`);
   assert.equal(card.body.links.mcp, `${origin}/mcp`);
   assert.equal(card.body.payment.network, "eip155:8453");
@@ -230,7 +234,7 @@ test("agent discovery routes: /llms.txt, /.well-known/agent.json, /robots.txt, a
     assert.match(r.headers["content-type"], /^application\/json/);
     assert.equal(r.headers["vary"]?.toLowerCase(), "accept");
     assert.equal(r.body.service, "Quiet Ledger");
-    assert.equal(r.body.endpoints.length, 8);
+    assert.equal(r.body.endpoints.length, 10);
     assert.equal(r.body.links.mcp, `${origin}/mcp`);
     assert.equal(r.body.links.icon, `${origin}/icon.svg`);
   }
@@ -274,7 +278,7 @@ test("agent discovery routes: /llms.txt, /.well-known/agent.json, /robots.txt, a
   assert.equal(mock.state.calls.length, 0);
 });
 
-test("unpaid discovery probes yield 402 on all 8 POST and GET routes regardless of body/query", async () => {
+test("unpaid discovery probes yield 402 on all 10 POST and GET routes regardless of body/query", async () => {
   const calls = mock.state.calls.length;
   for (const endpoint of endpoints) {
     if (endpoint.method === "POST") {
@@ -442,18 +446,21 @@ test("all 5 other paid products (2 POST + 3 new GET) deliver validated output an
   const getCases = [
     {
       path: "/v1/base/wallet-readiness",
+      expectedAmount: "2000",
       validQuery: `?address=${payTo}&minUsdc=0.005`,
       invalidQueries: ["", "?address=not-an-address"],
       check: data => { assert.equal(data.readyForX402, true); assert.equal(data.usdcBlacklisted, false); assert.equal(data.accountType, "eoa"); }
     },
     {
       path: "/v1/base/tx-settlement",
+      expectedAmount: "5000",
       validQuery: `?txHash=0x${"a".repeat(64)}&expectedTo=${payTo}&expectedAmountMicro=5000`,
       invalidQueries: ["", `?authorizer=${payTo}`],
       check: data => { assert.equal(data.verdict, "SETTLED_MATCH"); assert.equal(data.usdcTransfers[0].amountMicro, "5000"); }
     },
     {
       path: "/v1/dns/domain-audit",
+      expectedAmount: "5000",
       validQuery: "?domain=example.com&dkimSelector=google",
       invalidQueries: ["?domain=localhost", "?domain=127.0.0.1", "?domain=secret.internal", "?domain=host.local", "?domain=1.in-addr.arpa"],
       check: data => { assert.equal(data.spfPresent, true); assert.equal(data.dmarcPolicy, "reject"); assert.deepEqual(data.dkimFoundSelectors, ["google"]); }
@@ -464,7 +471,7 @@ test("all 5 other paid products (2 POST + 3 new GET) deliver validated output an
     const q = await app.call(gc.path, "GET");
     assert.equal(q.status, 402);
     const challenge = unpack(q.headers["payment-required"]);
-    assert.equal(challenge.accepts[0].amount, "5000");
+    assert.equal(challenge.accepts[0].amount, gc.expectedAmount);
     const res = await paid(proof(challenge), undefined, gc.path + gc.validQuery, "GET");
     assert.equal(res.status, 200, `${gc.path}: ${JSON.stringify(res.body)}`);
     notice(res);
@@ -587,11 +594,12 @@ test("Remote Streamable HTTP MCP (/mcp) supports initialize, notifications, ping
 
   const list = await app.call("/mcp", "POST", { jsonrpc: "2.0", id: 3, method: "tools/list" });
   assert.equal(list.status, 200);
-  assert.equal(list.body.result.tools.length, 10);
+  assert.equal(list.body.result.tools.length, 12);
   const names = list.body.result.tools.map(t => t.name);
   assert.ok(names.includes("quick_input_triage") && names.includes("quick_x402_quote_check"));
   assert.ok(names.includes("check_base_wallet_readiness") && names.includes("verify_base_tx_settlement") && names.includes("audit_domain_dns"));
   assert.ok(names.includes("diligence_x402_seller") && names.includes("analyze_kr_notice_intel"));
+  assert.ok(names.includes("check_base_token_diligence") && names.includes("reconcile_base_usdc_flow"));
 
   const callsBeforeFree = mock.state.calls.length;
   const triage = await app.call("/mcp", "POST", {
@@ -601,16 +609,29 @@ test("Remote Streamable HTTP MCP (/mcp) supports initialize, notifications, ping
   assert.equal(triage.status, 200);
   assert.equal(triage.body.result.structuredContent.triage, "review_recommended");
   assert.equal(triage.body.result.structuredContent.signals.hasSecretExfilSignal, true);
-  assert.equal(triage.body.result.structuredContent.nextStep.flagshipReports.length, 2);
+  assert.equal(triage.body.result.structuredContent.nextStep.flagshipReports.length, 3);
+  assert.equal(triage.body.result.structuredContent.nextPaidExample.mcpTool, "guard_agent_input");
 
   const quoteCatalog = await app.call("/mcp", "POST", {
     jsonrpc: "2.0", id: 5, method: "tools/call",
     params: { name: "quick_x402_quote_check", arguments: {} }
   });
   assert.equal(quoteCatalog.status, 200);
-  assert.equal(quoteCatalog.body.result.structuredContent.paidTools.length, 8);
+  assert.equal(quoteCatalog.body.result.structuredContent.paidTools.length, 10);
   assert.equal(quoteCatalog.body.result.structuredContent.paidTools.find(t => t.mcpTool === "diligence_x402_seller").priceMicro, "50000");
   assert.equal(quoteCatalog.body.result.structuredContent.paidTools.find(t => t.mcpTool === "analyze_kr_notice_intel").priceUsd, "$0.050");
+
+  // Real full HTTP 402 Bazaar challenge JSON (>2KB) MUST pass quick_x402_quote_check cleanly.
+  const fullOfferJson = JSON.stringify(offer);
+  assert.ok(fullOfferJson.length > 2048);
+  const quoteReal = await app.call("/mcp", "POST", {
+    jsonrpc: "2.0", id: 51, method: "tools/call",
+    params: { name: "quick_x402_quote_check", arguments: { challengeJson: fullOfferJson } }
+  });
+  assert.equal(quoteReal.status, 200);
+  assert.equal(quoteReal.body.result.isError, undefined);
+  assert.equal(quoteReal.body.result.structuredContent.triage, "looks_v2_base_eip3009");
+  assert.equal(quoteReal.body.result.structuredContent.signals.hasBazaarExtension, true);
   assert.equal(mock.state.calls.length, callsBeforeFree);
 
   // Unpaid paid-tool call returns HTTP 200 with x402 v2 PaymentRequired in structuredContent + content[0].text
@@ -699,7 +720,7 @@ test("static discovery bypasses DO quota; 2-bucket quota isolates free MCP traff
   await start({ DAILY_REQUEST_LIMIT: "5", FREE_DAILY_LIMIT: "2" });
 
   // Hit static discovery routes repeatedly — must NOT consume DO quota at all.
-  for (const p of ["/", "/llms.txt", "/robots.txt", "/icon.svg", "/.well-known/mcp-registry-auth", "/.well-known/mcp.json", "/.well-known/x402", "/catalog", "/openapi.json", "/.well-known/agent.json"]) {
+  for (const p of ["/", "/llms.txt", "/llms-full.txt", "/robots.txt", "/icon.svg", "/favicon.ico", "/.well-known/mcp-registry-auth", "/.well-known/mcp.json", "/.well-known/mcp/server-card.json", "/server.json", "/.well-known/x402", "/.well-known/x402.json", "/catalog", "/openapi.json", "/.well-known/agent.json"]) {
     assert.equal((await app.call(p, "GET")).status, 200, p);
   }
   assert.equal((await app.call("/v1/sample", "POST", {})).status, 200);

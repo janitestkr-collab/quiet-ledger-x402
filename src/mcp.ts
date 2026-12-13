@@ -1,35 +1,40 @@
-import { endpoints, type Endpoint } from "./endpoints/index.ts";
+import { endpoints, freeNames, type Product } from "./endpoints/index.ts";
 import { inspectInput } from "./endpoints/agent-input.ts";
 import { InvalidProductInput } from "./endpoints/fields.ts";
-import { formatUsd } from "./discovery.ts";
+import { formatUsd, freeTools, MCP_VERSION, paidToolInfo, pricingSummary, quickInputTriageSchema, quickX402QuoteCheckSchema } from "./discovery.ts";
 import { Closed, checkBudget } from "./guards.ts";
-import { BASE, BASE_BUILDER_CODE, BRAND, NOTICE, USDC, bazaarMcp, baseHeaders, mcpResource, rawJson, terms } from "./protocol.ts";
-import { matches, object, record, type Schema } from "./schema.ts";
+import { BASE, BASE_BUILDER_CODE, BRAND, NOTICE, SERVICE_VERSION, USDC, bazaarMcp, baseHeaders, mcpResource, noticeFields, rawJson, terms } from "./protocol.ts";
+import { matches, record } from "./schema.ts";
 import { count } from "./telemetry.ts";
-import { FreeTierCache, parsePaymentObject, settleVerifiedPayment, type Config } from "./x402.ts";
+import { FreeTierCache, parsePaymentObject, selectFacilitator, settleVerifiedPayment, type Config } from "./x402.ts";
 
-const SUPPORTED_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"] as const;
-const DEFAULT_PROTOCOL_VERSION = "2025-11-25";
+const SUPPORTED_VERSIONS = [MCP_VERSION, "2025-06-18", "2025-03-26"] as const;
+const DEFAULT_PROTOCOL_VERSION = MCP_VERSION;
 
-const PAID_TOOL_MAP: readonly { toolName: string; title: string; path: string; openWorldHint: boolean }[] = [
-  { toolName: "guard_agent_input", title: "Guard Agent Input ($0.005 Base USDC)", path: "/v1/guard/agent-input", openWorldHint: false },
-  { toolName: "audit_x402_challenge", title: "Audit x402 402 Challenge ($0.005 Base USDC)", path: "/v1/x402/challenge-audit", openWorldHint: false },
-  { toolName: "parse_table_deadline", title: "Parse Table & Deadlines ($0.005 Base USDC)", path: "/v1/parse/table-deadline-json", openWorldHint: false },
-  { toolName: "check_base_wallet_readiness", title: "Check Base Wallet Readiness ($0.005 Base USDC)", path: "/v1/base/wallet-readiness", openWorldHint: true },
-  { toolName: "verify_base_tx_settlement", title: "Verify Base USDC & EIP-3009 Settlement ($0.005 Base USDC)", path: "/v1/base/tx-settlement", openWorldHint: true },
-  { toolName: "audit_domain_dns", title: "Audit Domain DNS / SPF / DMARC / DKIM ($0.005 Base USDC)", path: "/v1/dns/domain-audit", openWorldHint: true },
-  { toolName: "diligence_x402_seller", title: "x402 Seller Due Diligence Report ($0.050 Base USDC)", path: "/v1/intel/x402-seller-diligence", openWorldHint: true },
-  { toolName: "analyze_kr_notice_intel", title: "Korean Notice, RFP & HWPX Intelligence ($0.050 Base USDC)", path: "/v1/kr/notice-intel", openWorldHint: false }
-];
+function recommendation(e: Product, origin: string) {
+  return { mcpTool: e.toolName, httpEndpoint: e.method + " " + origin + e.path, priceUsd: formatUsd(e.priceMicro) };
+}
 
-const quickInputTriageSchema: Schema = object({
-  text: { type: "string", minLength: 1, maxLength: 2048 },
-  expectedPayTo: { type: "string", maxLength: 64, pattern: "^(?:0x[0-9A-Fa-f]{40})?$" }
-}, ["text"]);
+const byName = new Map(endpoints.map(e => [e.toolName, e]));
+const entry = byName.get("check_base_wallet_readiness")!;
+const core = byName.get("guard_agent_input")!;
+const diligence = byName.get("diligence_x402_seller")!;
+const flow = byName.get("reconcile_base_usdc_flow")!;
 
-const quickX402QuoteCheckSchema: Schema = object({
-  challengeJson: { type: "string", minLength: 0, maxLength: 2048 }
-}, []);
+function paidExampleHint(e: Product, origin: string) {
+  const qs = e.method === "GET" ? "?" + new URLSearchParams(Object.entries(e.exampleInput).map(([k, v]) => [k, String(v)])).toString() : "";
+  const url = `${origin}${e.path}${qs}`;
+  return {
+    mcpTool: e.toolName,
+    priceUsd: formatUsd(e.priceMicro),
+    method: e.method,
+    url,
+    arguments: e.exampleInput,
+    x402Fetch: e.method === "GET"
+      ? `await payFetch("${url}", { headers: { "user-agent": "quiet-ledger-client/1.4" } })`
+      : `await payFetch("${url}", { method: "POST", headers: { "content-type": "application/json", "user-agent": "quiet-ledger-client/1.4" }, body: JSON.stringify(${JSON.stringify(e.exampleInput)}) })`
+  };
+}
 
 function rpcHeaders(protocolVersion: string) {
   return { "mcp-protocol-version": protocolVersion };
@@ -63,16 +68,12 @@ function runQuickInputTriage(args: Record<string, unknown>, origin: string) {
       hasPayToSpoofSignal: res.payToSpoofDetected
     },
     nextStep: {
-      hint: "For full deterministic UTF-16 offsets, per-finding severities, sanitizedPreview, up to 12KB input, and SHA-256 provenance, call paid tool guard_agent_input ($0.005). Evaluating a seller or Korean RFP/grant notice? Try our one-stop $0.050 flagship reports: diligence_x402_seller or analyze_kr_notice_intel.",
-      mcpTool: "guard_agent_input",
-      httpEndpoint: `POST ${origin}/v1/guard/agent-input`,
-      paymentRail: `${BASE} USDC exact EIP-3009 ($0.005 core / $0.050 flagship)`,
-      priceUsd: "$0.005",
-      flagshipReports: [
-        { mcpTool: "diligence_x402_seller", httpEndpoint: `GET ${origin}/v1/intel/x402-seller-diligence`, priceUsd: "$0.050" },
-        { mcpTool: "analyze_kr_notice_intel", httpEndpoint: `POST ${origin}/v1/kr/notice-intel`, priceUsd: "$0.050" }
-      ]
+      hint: "For offsets, finding severities, a sanitized preview and SHA-256 provenance, call " + core.toolName + ".",
+      ...recommendation(core, origin),
+      paymentRail: `${BASE} USDC exact EIP-3009 (${pricingSummary(endpoints)})`,
+      flagshipReports: endpoints.filter(e => BigInt(e.priceMicro) >= 50_000n).map(e => recommendation(e, origin))
     },
+    nextPaidExample: paidExampleHint(core, origin),
     brand: BRAND,
     notice: NOTICE
   };
@@ -87,24 +88,28 @@ function runQuickX402QuoteCheck(args: Record<string, unknown>, origin: string, p
       network: BASE,
       asset: USDC,
       ...(payTo ? { payTo } : {}),
-      pricingTiers: { coreUtilityUsd: "$0.005", flagshipIntelligenceUsd: "$0.050" },
+      pricingTiers: {
+        entryUtilityUsd: formatUsd(entry.priceMicro),
+        coreUtilityUsd: formatUsd(core.priceMicro),
+        flagshipIntelligenceUsd: formatUsd(diligence.priceMicro),
+        reconciliationUsd: formatUsd(flow.priceMicro)
+      },
       guarantee: "Invalid inputs return HTTP 400 (or MCP isError) before settlement and are never billed.",
-      paidTools: PAID_TOOL_MAP.map(m => {
-        const ep = endpoints.find(e => e.path === m.path)!;
-        return {
-          mcpTool: m.toolName,
-          method: ep.method,
-          httpUrl: `${origin}${ep.path}`,
-          priceUsd: formatUsd(ep.priceMicro),
-          priceMicro: ep.priceMicro,
-          description: ep.description
-        };
-      }),
+      nextPaidExample: paidExampleHint(entry, origin),
+      paidTools: endpoints.map(e => ({
+        mcpTool: e.toolName, method: e.method, httpUrl: origin + e.path,
+        priceUsd: formatUsd(e.priceMicro), priceMicro: e.priceMicro, description: e.description,
+        inputSchema: e.input, exampleInput: e.exampleInput
+      })),
       discovery: {
         manifest: `${origin}/.well-known/x402`,
+        manifestJson: `${origin}/.well-known/x402.json`,
         mcpManifest: `${origin}/.well-known/mcp.json`,
+        mcpServerCard: `${origin}/.well-known/mcp/server-card.json`,
+        serverJson: `${origin}/server.json`,
         openapi: `${origin}/openapi.json`,
         llms: `${origin}/llms.txt`,
+        llmsFull: `${origin}/llms-full.txt`,
         agentCard: `${origin}/.well-known/agent.json`
       },
       baseBuilderCode: BASE_BUILDER_CODE,
@@ -126,11 +131,10 @@ function runQuickX402QuoteCheck(args: Record<string, unknown>, origin: string, p
         hasBazaarExtension: false
       },
       nextStep: {
-        hint: "Supply valid JSON to audit_x402_challenge or POST /v1/x402/challenge-audit ($0.005 Base USDC) for a full CLEAR/HOLD/ABORT audit.",
-        mcpTool: "audit_x402_challenge",
-        httpEndpoint: `POST ${origin}/v1/x402/challenge-audit`,
-        priceUsd: "$0.005"
+        hint: "Supply a JSON quote for a full CLEAR/HOLD/ABORT audit.",
+        ...recommendation(byName.get("audit_x402_challenge")!, origin)
       },
+      nextPaidExample: paidExampleHint(byName.get("audit_x402_challenge")!, origin),
       brand: BRAND,
       notice: NOTICE
     };
@@ -159,61 +163,42 @@ function runQuickX402QuoteCheck(args: Record<string, unknown>, origin: string, p
       hasBazaarExtension
     },
     nextStep: {
-      hint: "For a quick quote audit use audit_x402_challenge ($0.005), or run one-stop seller due diligence (DNS + Base payTo blacklist/activity + Agent402 router telemetry, 0% SSRF) in a single call with diligence_x402_seller ($0.050).",
-      recommendedTools: [
-        { mcpTool: "diligence_x402_seller", httpEndpoint: `GET ${origin}/v1/intel/x402-seller-diligence`, priceUsd: "$0.050" },
-        { mcpTool: "audit_x402_challenge", httpEndpoint: `POST ${origin}/v1/x402/challenge-audit`, priceUsd: "$0.005" },
-        { mcpTool: "check_base_wallet_readiness", httpEndpoint: `GET ${origin}/v1/base/wallet-readiness`, priceUsd: "$0.005" },
-        { mcpTool: "verify_base_tx_settlement", httpEndpoint: `GET ${origin}/v1/base/tx-settlement`, priceUsd: "$0.005" }
-      ]
+      hint: "Inspect a quote before signing, review a seller, check a payment or reconcile USDC across wallets.",
+      recommendedTools: ["diligence_x402_seller", "audit_x402_challenge", "check_base_wallet_readiness",
+        "verify_base_tx_settlement", "reconcile_base_usdc_flow"].map(name => recommendation(byName.get(name)!, origin))
     },
+    nextPaidExample: paidExampleHint(byName.get("audit_x402_challenge")!, origin),
     brand: BRAND,
     notice: NOTICE
   };
 }
 
-function buildToolList() {
-  const freeTools = [
-    {
-      name: "quick_input_triage",
-      title: "Free Quick Input Triage",
-      description: "FREE (0 USDC, <=2KB) fast local triage for hidden Unicode/Bidi, prompt-injection, secret-exfiltration, and payTo-spoof signals. Use before paying $0.005 for guard_agent_input full audit.",
-      inputSchema: quickInputTriageSchema,
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
-    },
-    {
-      name: "quick_x402_quote_check",
-      title: "Free x402 Quote Check & Catalog",
-      description: "FREE (0 USDC, <=2KB) local structural pre-check of an x402 HTTP 402 JSON quote (v2, Base USDC, EIP-3009 vs Permit2, Bazaar), or call with empty {} to inspect all 8 Quiet Ledger Base USDC endpoints (6 core $0.005 + 2 flagship $0.050 intelligence reports).",
-      inputSchema: quickX402QuoteCheckSchema,
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
-    }
-  ];
-
-  const paidTools = PAID_TOOL_MAP.map(m => {
-    const ep = endpoints.find(e => e.path === m.path)!;
-    const priceLabel = formatUsd(ep.priceMicro);
+function buildToolList(origin: string) {
+  const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  const free = freeTools(endpoints).map(({ name, title, description, inputSchema, exampleInput }) => ({
+    name, title, description, inputSchema, annotations, _meta: { "quiet-ledger/exampleInput": exampleInput }
+  }));
+  const paid = endpoints.map(e => {
+    const meta = paidToolInfo(e, origin);
     return {
-      name: m.toolName,
-      title: m.title,
-      description: `[${priceLabel} Base USDC via x402] ${ep.description}`,
-      inputSchema: ep.input,
-      annotations: {
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: m.openWorldHint
+      name: meta.name, title: meta.title,
+      description: `[${meta.priceUsd} Base USDC via x402] ${e.description}`,
+      inputSchema: e.input,
+      annotations: { ...annotations, openWorldHint: e.openWorldHint },
+      _meta: {
+        "x402/price": { network: BASE, asset: USDC, amount: e.priceMicro, priceUsd: meta.priceUsd },
+        "quiet-ledger/exampleInput": e.exampleInput,
+        "quiet-ledger/httpFallback": meta.httpFallback
       }
     };
   });
-
-  return [...freeTools, ...paidTools];
+  return [...free, ...paid];
 }
 
 export function isPaidMcpCall(body: unknown): boolean {
   if (!record(body) || body.method !== "tools/call" || !record(body.params)) return false;
   const name = body.params.name;
-  if (typeof name !== "string" || !PAID_TOOL_MAP.some(m => m.toolName === name)) return false;
+  if (typeof name !== "string" || !byName.has(name)) return false;
   return record(body.params._meta) && Object.hasOwn(body.params._meta, "x402/payment");
 }
 
@@ -279,9 +264,8 @@ export async function handleMcpRequest(params: {
     return rpcResult(id, {
       protocolVersion: version,
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "quiet-ledger", title: BRAND, version: "1.3.1" },
-      instructions:
-        "Quiet Ledger provides 2 free local triage tools (quick_input_triage, quick_x402_quote_check), 6 core $0.005 Base USDC x402 tools (guard_agent_input, audit_x402_challenge, parse_table_deadline, check_base_wallet_readiness, verify_base_tx_settlement, audit_domain_dns), and 2 flagship $0.050 Base USDC composite intelligence tools (diligence_x402_seller, analyze_kr_notice_intel). Paid tools accept x402 v2 EIP-3009 payments via params._meta['x402/payment'] or direct HTTP calls to /v1/*; invalid inputs are rejected before settlement and never billed."
+      serverInfo: { name: "quiet-ledger", title: BRAND, version: SERVICE_VERSION },
+      instructions: `${BRAND} provides ${freeNames.length} free tools (${freeNames.join(", ")}) and ${endpoints.length} paid tools (${pricingSummary(endpoints)} Base USDC). Use tools/list for inputSchema, prices and examples. Request an unsigned quote, then retry the same arguments with x402 v2 EIP-3009 in params._meta["x402/payment"]. Invalid inputs fail before settlement.`
     }, version);
   }
 
@@ -290,7 +274,7 @@ export async function handleMcpRequest(params: {
   }
 
   if (method === "tools/list") {
-    return rpcResult(id, { tools: buildToolList() }, headerVersion);
+    return rpcResult(id, { tools: buildToolList(origin) }, headerVersion);
   }
 
   if (method === "tools/call") {
@@ -300,7 +284,7 @@ export async function handleMcpRequest(params: {
       return rpcError(id, -32602, "Invalid params: expected tool name and object arguments", headerVersion);
     }
 
-    if (toolName === "quick_input_triage") {
+    if (toolName === freeNames[0]) {
       if (!matches(quickInputTriageSchema, args)) {
         const errObj = { error: "invalid_input", hint: "Required: { text: string (1..2048), expectedPayTo?: 0x40hex }" };
         return rpcResult(id, { isError: true, content: [{ type: "text", text: JSON.stringify(errObj) }], structuredContent: errObj }, headerVersion);
@@ -309,25 +293,24 @@ export async function handleMcpRequest(params: {
       return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out }, headerVersion);
     }
 
-    if (toolName === "quick_x402_quote_check") {
+    if (toolName === freeNames[1]) {
       if (!matches(quickX402QuoteCheckSchema, args)) {
-        const errObj = { error: "invalid_input", hint: "Optional: { challengeJson?: string (<=2048) }" };
+        const errObj = { error: "invalid_input", hint: "Optional: { challengeJson?: string (<=12000) }" };
         return rpcResult(id, { isError: true, content: [{ type: "text", text: JSON.stringify(errObj) }], structuredContent: errObj }, headerVersion);
       }
       const out = runQuickX402QuoteCheck(args, origin, config?.payTo);
       return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out }, headerVersion);
     }
 
-    const paidMapping = PAID_TOOL_MAP.find(m => m.toolName === toolName);
-    if (!paidMapping) {
-      return rpcError(id, -32602, `Unknown tool: ${toolName}`, headerVersion);
+    const ep = byName.get(toolName);
+    if (!ep) {
+      return rpcError(id, -32602, "Unknown tool", headerVersion);
     }
     if (!config) {
       const errObj = { error: "sales_closed", brand: BRAND, notice: NOTICE };
       return rpcResult(id, { isError: true, content: [{ type: "text", text: JSON.stringify(errObj) }], structuredContent: errObj }, headerVersion);
     }
 
-    const ep: Endpoint = endpoints.find(e => e.path === paidMapping.path)!;
     const priceLabel = formatUsd(ep.priceMicro);
     const sql = storage.sql;
     const offer = terms(ep, config.payTo);
@@ -348,7 +331,7 @@ export async function handleMcpRequest(params: {
 
     const rawPayment = record(reqParams._meta) ? reqParams._meta["x402/payment"] : undefined;
     if (rawPayment === undefined) {
-      checkBudget(sql, config.budget);
+      if (selectFacilitator(config, sql) === "payai") checkBudget(sql, config.budget);
       count(sql, ep.path, "402_offered", offer.amount);
       const pr = buildPaymentRequired(
         `Payment required (${priceLabel} Base USDC via x402). Retry with params._meta["x402/payment"] or call ${ep.method} ${config.origin}${ep.path} with @x402/fetch.`
@@ -393,9 +376,10 @@ export async function handleMcpRequest(params: {
         methodTag: `MCP:${toolName}`
       });
       if (outcome.kind === "settled") {
+        const product = { ...outcome.product, ...noticeFields };
         return rpcResult(id, {
-          content: [{ type: "text", text: JSON.stringify(outcome.product) }],
-          structuredContent: outcome.product,
+          content: [{ type: "text", text: JSON.stringify(product) }],
+          structuredContent: product,
           _meta: { "x402/payment-response": outcome.receipt }
         }, headerVersion);
       }
@@ -421,5 +405,5 @@ export async function handleMcpRequest(params: {
     }
   }
 
-  return rpcError(id, -32601, `Method not found: ${method}`, headerVersion);
+  return rpcError(id, -32601, "Method not found", headerVersion);
 }

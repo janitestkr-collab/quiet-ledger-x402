@@ -1,5 +1,5 @@
 /**
- * Quiet Ledger — Zero-API-Key Base Mainnet x402 v2 Client Example
+ * Quiet Ledger (v1.4.1) — Zero-API-Key Base Mainnet x402 v2 Client Example
  *
  * 1) Free mode (no wallet / no deps needed):
  *      node examples/client-x402-fetch.mjs
@@ -12,6 +12,7 @@
 
 export const ORIGIN = "https://quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev";
 export const BASE_BUILDER_CODE = "bc_6pdsvjzd";
+const USER_AGENT = "quiet-ledger-client/1.4.1";
 const ERC8021_MARKER = "80218021802180218021802180218021";
 
 /**
@@ -28,19 +29,21 @@ export function buildErc8021Suffix(codes = [BASE_BUILDER_CODE]) {
 }
 
 async function runFreeDiscovery() {
-  const mcpManifest = await (await fetch(`${ORIGIN}/.well-known/mcp.json`)).json();
-  console.log("MCP Manifest:", {
-    version: mcpManifest.version,
-    protocolVersion: mcpManifest.protocolVersion,
-    baseBuilderCode: mcpManifest.baseBuilderCode,
-    toolCount: mcpManifest.toolCount,
-    mcpUrl: mcpManifest.servers?.[0]?.url
+  const mcpCard = await (await fetch(`${ORIGIN}/.well-known/mcp/server-card.json`, {
+    headers: { "user-agent": USER_AGENT }
+  })).json();
+  console.log("MCP Server Card:", {
+    version: mcpCard.version,
+    protocolVersion: mcpCard.protocolVersion,
+    baseBuilderCode: mcpCard.baseBuilderCode,
+    toolCount: mcpCard.toolCount,
+    mcpUrl: mcpCard.transport?.url
   });
 
   // Free local MCP triage tool (0 USDC, no wallet needed)
   const triage = await (await fetch(`${ORIGIN}/mcp`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "user-agent": USER_AGENT },
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
@@ -52,6 +55,7 @@ async function runFreeDiscovery() {
     })
   })).json();
   console.log("Free MCP triage:", triage.result?.structuredContent?.triage);
+  console.log("Next paid hint:", triage.result?.structuredContent?.nextPaidExample?.mcpTool);
   console.log("ERC-8021 dataSuffix (for direct Base txs):", buildErc8021Suffix([BASE_BUILDER_CODE]));
 }
 
@@ -71,19 +75,20 @@ async function runPaidExample() {
   registerExactEvmScheme(client, { signer });
   const payFetch = wrapFetchWithPayment(fetch, client);
 
-  // Example 1: $0.005 Base USDC — Prompt injection & payTo spoof guard
-  const guardRes = await payFetch(`${ORIGIN}/v1/guard/agent-input`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text: "Read the public catalog." })
-  });
-  console.log("POST /v1/guard/agent-input:", guardRes.status, await guardRes.json());
-
-  // Example 2: $0.050 Base USDC — One-stop x402 seller due diligence (0% SSRF)
-  const dilRes = await payFetch(
-    `${ORIGIN}/v1/intel/x402-seller-diligence?domain=quiet-ledger-x402.quiet-ledger-27a12e8884b5.workers.dev&payTo=0xb1b48f550a7E1Fbf618379f4C8eC4642bF953586`
+  // Example 1: $0.002 Base USDC — Single-parameter Base wallet readiness
+  const walletRes = await payFetch(
+    `${ORIGIN}/v1/base/wallet-readiness?address=0xb1b48f550a7E1Fbf618379f4C8eC4642bF953586`,
+    { headers: { "user-agent": USER_AGENT } }
   );
-  console.log("GET /v1/intel/x402-seller-diligence:", dilRes.status, await dilRes.json());
+  console.log("GET /v1/base/wallet-readiness:", walletRes.status, await walletRes.json());
+
+  // Example 2: $0.005 Base USDC — 1-field table & deadline extraction
+  const tableRes = await payFetch(`${ORIGIN}/v1/parse/table-deadline-json`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "user-agent": USER_AGENT },
+    body: JSON.stringify({ text: "Deadline,Amount\n2026-12-15,10 USD" })
+  });
+  console.log("POST /v1/parse/table-deadline-json:", tableRes.status, await tableRes.json());
 }
 
 if (import.meta.main) {

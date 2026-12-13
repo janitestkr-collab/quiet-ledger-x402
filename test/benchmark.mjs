@@ -11,8 +11,9 @@ const samples=[
   {challengeJson:JSON.stringify({body:challenge,headers:{"Payment-Required":Buffer.from(JSON.stringify(challenge)).toString("base64")}}),maxBudgetMicro:"5000",expectedPayTo:payTo,nowUnix:1800000000},
   {format:"csv",content:"Deadline,Amount,Item\n"+Array.from({length:38},(_,i)=>"2026-12-15,5 USDC,Item "+i).join("\n")}
 ];
-for (const [i,e] of endpoints.entries()) {
-  const value=samples[i];
+for (const [i,value] of samples.entries()) {
+  const e=endpoints[i];
+  assert.equal(e.openWorldHint, false, "Only local handlers are benchmarked");
   assert.ok(Buffer.byteLength(JSON.stringify(value))<=16384);
   for(let warm=0;warm<30;warm++) e.run(value);
   assert.ok(JSON.stringify(value.challengeJson ?? "").length < 16000);

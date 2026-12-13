@@ -3,22 +3,17 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { endpoints, freeNames } from "../src/endpoints/index.ts";
+import { BASE, SERVICE_VERSION, USDC } from "../src/protocol.ts";
+import { formatUsd } from "../src/discovery.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const payTo = (await readFile(path.join(root, "PUBLIC-WALLET.txt"), "utf8")).trim();
 assert.match(payTo, /^0x[0-9A-Fa-f]{40}$/);
-const routes = [
-  { path: "/v1/guard/agent-input", method: "POST", amount: "5000" },
-  { path: "/v1/x402/challenge-audit", method: "POST", amount: "5000" },
-  { path: "/v1/parse/table-deadline-json", method: "POST", amount: "5000" },
-  { path: "/v1/base/wallet-readiness", method: "GET", amount: "5000" },
-  { path: "/v1/base/tx-settlement", method: "GET", amount: "5000" },
-  { path: "/v1/dns/domain-audit", method: "GET", amount: "5000" },
-  { path: "/v1/intel/x402-seller-diligence", method: "GET", amount: "50000" },
-  { path: "/v1/kr/notice-intel", method: "POST", amount: "50000" }
-];
-const network = "eip155:8453";
-const asset = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const routes = endpoints.map(e => ({ path: e.path, method: e.method, amount: e.priceMicro, tool: e.toolName }));
+const toolCount = routes.length + freeNames.length;
+const network = BASE;
+const asset = USDC;
 
 async function smoke(origin, request) {
   let checks = 0;
@@ -77,16 +72,29 @@ async function smoke(origin, request) {
   assert.match(authBody, /^v=MCPv1; k=ed25519; p=[A-Za-z0-9+/=]+$/);
 
   const mcpJson = await (await probe("/.well-known/mcp.json", "GET", 200)).json();
-  assert.equal(mcpJson.version, "1.3.1");
+  assert.equal(mcpJson.version, SERVICE_VERSION);
   assert.equal(mcpJson.protocolVersion, "2025-11-25");
   assert.equal(mcpJson.servers?.[0]?.url, origin + "/mcp");
-  assert.equal(mcpJson.tools?.length, 10);
+  assert.equal(mcpJson.tools?.length, toolCount);
   assert.equal(mcpJson.baseBuilderCode, "bc_6pdsvjzd");
+
+  const mcpCard = await (await probe("/.well-known/mcp/server-card.json", "GET", 200)).json();
+  assert.equal(mcpCard.version, SERVICE_VERSION);
+  assert.equal(mcpCard.transport?.url, origin + "/mcp");
+  assert.equal(mcpCard.tools?.length, toolCount);
+
+  const srvJson = await (await probe("/server.json", "GET", 200)).json();
+  assert.equal(srvJson.version, SERVICE_VERSION);
+  assert.equal(srvJson.remotes?.[0]?.url, origin + "/mcp");
+  assert.equal(srvJson.toolCount, toolCount);
 
   const llms = await (await probe("/llms.txt", "GET", 200)).text();
   for (const r of [...routes.map(x => x.path), "/v1/sample", "/mcp"]) assert.ok(llms.includes(r), r);
   assert.ok(llms.includes("Use when an agent"), "missing EXP-A1 trigger in /llms.txt");
-  assert.ok(llms.includes("$0.005") && llms.includes("$0.050"), "missing dual-tier USD pricing in /llms.txt");
+  for (const r of routes) assert.ok(llms.includes(formatUsd(r.amount)) && llms.includes(r.tool), "missing tool or price");
+
+  const llmsFull = await (await probe("/llms-full.txt", "GET", 200)).text();
+  assert.ok(llmsFull.includes("User-Agent") && llmsFull.includes("@x402/fetch"), "missing User-Agent or @x402/fetch in /llms-full.txt");
 
   const agentCard = await (await probe("/.well-known/agent.json", "GET", 200)).json();
   assert.equal(agentCard.name, "Quiet Ledger");
@@ -109,7 +117,9 @@ async function smoke(origin, request) {
   }
 
   const manifest = await (await probe("/.well-known/x402", "GET", 200)).json();
+  const manifestAlias = await (await probe("/.well-known/x402.json", "GET", 200)).json();
   const catalog = await (await probe("/catalog", "GET", 200)).json();
+  assert.deepEqual(manifest, manifestAlias);
   assert.deepEqual(manifest, catalog);
   assert.equal(catalog.x402Version, 2);
   assert.equal(catalog.homepage, origin);
@@ -145,6 +155,8 @@ async function smoke(origin, request) {
     assert.deepEqual(body.accepts, item.accepts);
     checkOffer(body.accepts[0], r.amount);
     assert.ok(body.extensions.bazaar.schema);
+    assert.equal(body.extensions.bazaar.toolName, r.tool);
+    assert.equal(body.extensions.bazaar.info.input.toolName, r.tool);
   }
 
   // Remote Streamable HTTP MCP checks (zero USDC, zero PayAI calls)
@@ -160,7 +172,8 @@ async function smoke(origin, request) {
   const mcpList = await (await probe("/mcp", "POST", 200, {}, {
     jsonrpc: "2.0", id: 2, method: "tools/list"
   })).json();
-  assert.equal(mcpList.result.tools.length, 10);
+  assert.equal(mcpList.result.tools.length, toolCount);
+  assert.deepEqual(mcpList.result.tools.map(t => t.name), [...freeNames, ...routes.map(r => r.tool)]);
 
   const mcpTriage = await (await probe("/mcp", "POST", 200, {}, {
     jsonrpc: "2.0", id: 3, method: "tools/call",
@@ -172,7 +185,7 @@ async function smoke(origin, request) {
     jsonrpc: "2.0", id: 4, method: "tools/call",
     params: { name: "quick_x402_quote_check", arguments: {} }
   })).json();
-  assert.equal(mcpCatalog.result.structuredContent.paidTools.length, 8);
+  assert.equal(mcpCatalog.result.structuredContent.paidTools.length, routes.length);
 
   // A2A JSON-RPC message/send checks on POST / and POST /a2a (zero USDC, zero PayAI calls)
   await probe("/a2a", "GET", 405);
@@ -194,7 +207,7 @@ async function smoke(origin, request) {
     assert.ok(a2a.result.artifacts[0].parts[0].text.includes("Quiet Ledger"));
   }
 
-  console.log(`PASS ${checks}/${checks} checks: discovery, icon, mcp-registry-auth, A2A (/ & /a2a), Remote MCP (/mcp 10 tools), and 8 dual-tier (6x$0.005 + 2x$0.050) Base USDC x402 quotes.`);
+  console.log(`PASS ${checks}/${checks} checks: discovery, icon, MCP registry auth, A2A, ${toolCount} MCP tools and ${routes.length} Base USDC x402 quotes.`);
 }
 
 async function localSmoke() {

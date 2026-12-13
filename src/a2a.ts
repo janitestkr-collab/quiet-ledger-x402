@@ -1,6 +1,6 @@
-import { endpoints } from "./endpoints/index.ts";
+import { endpoints, freeNames } from "./endpoints/index.ts";
 import { inspectInput } from "./endpoints/agent-input.ts";
-import { formatUsd } from "./discovery.ts";
+import { formatUsd, pricingSummary } from "./discovery.ts";
 import { BASE, BRAND, NOTICE, USDC, rawJson } from "./protocol.ts";
 import { record } from "./schema.ts";
 
@@ -25,45 +25,24 @@ function extractUserText(params: Record<string, unknown>): string {
 
 function pickRecommendedEndpoints(query: string) {
   const q = query.toLowerCase();
-  const picks: string[] = [];
-  if (/\b(?:diligence|seller|counterparty|trust|risk|vet|onboard|agent402)\b/.test(q)) {
-    picks.push("/v1/intel/x402-seller-diligence");
-  }
-  if (/(?:\b(?:notice|rfp|tender|grant|korean|korea|hwpx)\b|공고|입찰|지원사업|공모전|채용|자격요건|자부담|제출서류|독소)/.test(q)) {
-    picks.push("/v1/kr/notice-intel");
-  }
-  if (/\b(?:wallet|balance|usdc|blacklist|eip-?7702|allowance|readiness)\b/.test(q)) {
-    picks.push("/v1/base/wallet-readiness");
-  }
-  if (/\b(?:tx|txhash|receipt|settlement|settle|nonce|eip-?3009|authorization)\b/.test(q)) {
-    picks.push("/v1/base/tx-settlement");
-  }
-  if (/\b(?:dns|spf|dmarc|dkim|mx|domain|email|mail|spoof)\b/.test(q)) {
-    picks.push("/v1/dns/domain-audit");
-  }
-  if (/\b(?:402|x402|challenge|quote|permit2|payto)\b/.test(q)) {
-    picks.push("/v1/x402/challenge-audit");
-  }
-  if (/\b(?:table|csv|markdown|html|hwpx|deadline|krw|extract)\b/.test(q)) {
-    picks.push("/v1/parse/table-deadline-json");
-  }
-  if (/\b(?:prompt|injection|unicode|bidi|guard|secret|exfil|homoglyph)\b/.test(q)) {
-    picks.push("/v1/guard/agent-input");
-  }
-  return picks.length > 0 ? endpoints.filter(e => picks.includes(e.path)) : endpoints;
+  if (/\b(?:catalog|capabilities|all (?:apis|tools|endpoints))\b|전체|목록/.test(q)) return endpoints;
+  const explicit = endpoints.filter(e => q.includes(e.toolName) || q.includes(e.path));
+  if (explicit.length) return explicit;
+  const matched = endpoints.filter(e => e.topics.test(q));
+  return matched.length ? matched : endpoints;
 }
 
 function buildReplyText(userText: string, origin: string, payTo?: string): string {
   const matched = pickRecommendedEndpoints(userText);
   const lines = [
-    `${BRAND} — 8 Base USDC (${BASE}) HTTP x402 v2, A2A (/a2a) & Remote MCP (/mcp) agent APIs (6 core $0.005 utilities + 2 flagship $0.050 composite intelligence reports).`,
+    `${BRAND} — ${endpoints.length} Base USDC (${BASE}) HTTP x402 v2 APIs, A2A discovery (/a2a) and Remote MCP (/mcp). ${pricingSummary(endpoints)}.`,
     `Payment rail: x402 v2 exact EIP-3009 USDC (${USDC})${payTo ? `, payTo=${payTo}` : ""}. Invalid inputs return HTTP 400 before settlement and are never billed.`,
     "",
-    matched.length < endpoints.length ? "Recommended paid endpoints for your query:" : "Available paid endpoints ($0.005 core / $0.050 composite intelligence):"
+    matched.length < endpoints.length ? "Recommended paid endpoints for your query:" : "Available paid endpoints:"
   ];
 
   for (const e of matched) {
-    lines.push(`- ${e.method} ${origin}${e.path} (${formatUsd(e.priceMicro)}) — ${e.name}: ${e.inputSummary ?? ""}`);
+    lines.push(`- ${e.method} ${origin}${e.path} (${formatUsd(e.priceMicro)}) — ${e.name}. MCP ${e.toolName}. ${e.inputSummary ?? ""}`);
   }
 
   // If the caller sent substantial text asking for a scan/triage, run zero-cost local signal check.
@@ -71,13 +50,13 @@ function buildReplyText(userText: string, origin: string, payTo?: string): strin
     const triage = inspectInput({ text: userText.slice(0, 2048), expectedPayTo: "" });
     lines.push(
       "",
-      `Free quick triage signal: verdict=${triage.verdict}, hiddenChars=${triage.hiddenCharCount}, payToSpoof=${triage.payToSpoofDetected}. For full UTF-16 offsets, sanitizedPreview & SHA-256 provenance, call POST ${origin}/v1/guard/agent-input ($0.005 Base USDC).`
+      `Free input triage: verdict=${triage.verdict}, hiddenChars=${triage.hiddenCharCount}, payToSpoof=${triage.payToSpoofDetected}. For offsets, sanitizedPreview and SHA-256 provenance, call ${endpoints[0].method} ${origin}${endpoints[0].path} (${formatUsd(endpoints[0].priceMicro)} Base USDC).`
     );
   }
 
   lines.push(
     "",
-    `Free discovery & tools: Remote Streamable HTTP MCP at POST ${origin}/mcp (2 free triage tools + 8 paid x402 tools), manifest at GET ${origin}/.well-known/x402, OpenAPI at GET ${origin}/openapi.json, agent guide at GET ${origin}/llms.txt, and free sample at POST ${origin}/v1/sample.`,
+    `Remote MCP at POST ${origin}/mcp (${freeNames.length} free + ${endpoints.length} paid). Get input schemas and examples at ${origin}/.well-known/mcp.json, ${origin}/.well-known/x402, ${origin}/openapi.json or ${origin}/llms.txt. Free sample at POST ${origin}/v1/sample.`,
     `Notice: ${NOTICE}`
   );
   return lines.join("\n");
@@ -172,5 +151,5 @@ export async function handleA2aRequest(request: Request, origin: string, payTo?:
     return a2aError(rawId, -32001, "Stateless A2A server: tasks complete immediately in message/send.", 200);
   }
 
-  return a2aError(rawId, -32601, `Method not found: ${method}`, 200);
+  return a2aError(rawId, -32601, "Method not found", 200);
 }

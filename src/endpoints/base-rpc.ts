@@ -1,11 +1,20 @@
 import { record } from "../schema.ts";
 
 // Hardcoded public Base mainnet RPC endpoints only — zero user-controlled URLs (SSRF 0%).
+// Includes both Cloudflare-fronted and non-Cloudflare (Tenderly, Alchemy public) RPCs for CF Workers resilience.
 export const BASE_RPCS: readonly { label: string; url: string }[] = [
   { label: "mainnet.base.org", url: "https://mainnet.base.org" },
   { label: "base-rpc.publicnode.com", url: "https://base-rpc.publicnode.com" },
-  { label: "1rpc.io/base", url: "https://1rpc.io/base" }
+  { label: "base.gateway.tenderly.co", url: "https://base.gateway.tenderly.co" },
+  { label: "base-mainnet.g.alchemy.com", url: "https://base-mainnet.g.alchemy.com/public" },
+  { label: "base-mainnet.public.blastapi.io", url: "https://base-mainnet.public.blastapi.io" }
 ];
+
+export const RPC_HEADERS = {
+  "content-type": "application/json",
+  accept: "application/json",
+  "user-agent": "quiet-ledger-x402/1.3"
+} as const;
 
 export interface RpcCall {
   id: number;
@@ -18,7 +27,29 @@ export interface RpcBatchResult {
   results: Map<number, unknown>;
 }
 
-export async function baseRpcBatch(calls: RpcCall[], timeoutMs = 3500): Promise<RpcBatchResult> {
+async function runSingleCalls(url: string, calls: RpcCall[], timeoutMs: number): Promise<Map<number, unknown>> {
+  const entries = await Promise.all(calls.map(async c => {
+    const response = await fetch(url, {
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: RPC_HEADERS,
+      body: JSON.stringify({ jsonrpc: "2.0", id: c.id, method: c.method, params: c.params })
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`rpc_single_http_${response.status}`);
+    }
+    const item: unknown = await response.json();
+    if (!record(item) || item.error !== undefined || !Object.hasOwn(item, "result")) {
+      throw new Error("rpc_single_item_error");
+    }
+    return [c.id, item.result] as const;
+  }));
+  return new Map(entries);
+}
+
+export async function baseRpcBatch(calls: RpcCall[], timeoutMs = 2200): Promise<RpcBatchResult> {
   const payload = JSON.stringify(calls.map(c => ({ jsonrpc: "2.0", id: c.id, method: c.method, params: c.params })));
   let lastError: unknown;
   for (const rpc of BASE_RPCS) {
@@ -27,15 +58,24 @@ export async function baseRpcBatch(calls: RpcCall[], timeoutMs = 3500): Promise<
         method: "POST",
         redirect: "manual",
         signal: AbortSignal.timeout(timeoutMs),
-        headers: { "content-type": "application/json", accept: "application/json" },
+        headers: RPC_HEADERS,
         body: payload
       });
+      if (response.status === 400 && calls.length > 1) {
+        await response.body?.cancel();
+        const results = await runSingleCalls(rpc.url, calls, timeoutMs);
+        return { rpcSource: rpc.label, results };
+      }
       if (!response.ok) {
         await response.body?.cancel();
         throw new Error(`rpc_http_${response.status}`);
       }
       const parsed: unknown = await response.json();
       if (!Array.isArray(parsed) || parsed.length !== calls.length) {
+        if (calls.length > 1) {
+          const results = await runSingleCalls(rpc.url, calls, timeoutMs);
+          return { rpcSource: rpc.label, results };
+        }
         throw new Error("rpc_batch_mismatch");
       }
       const results = new Map<number, unknown>();

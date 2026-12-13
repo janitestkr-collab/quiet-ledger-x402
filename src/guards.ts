@@ -10,10 +10,18 @@ export interface Env {
   FREE_CREDIT_BUDGET: string;
   FREE_DAILY_LIMIT?: string;
   MCP_REGISTRY_AUTH?: string;
+  FACILITATOR_MODE?: string;
+  CDP_API_KEY_ID?: string;
+  CDP_API_KEY_SECRET?: string;
+  CDP_MONTHLY_FREE_CAP?: string;
 }
+
+export type FacilitatorMode = "payai" | "cdp" | "auto";
+export const CDP_MONTHLY_FREE_HARD_CAP = 950;
 
 export class Closed extends Error {}
 export class RateLimited extends Error {}
+export class CdpMonthlyCapReached extends Error {}
 
 function limit(text: string, max: number) {
   if (typeof text !== "string" || !/^[1-9]\d*$/.test(text)) throw new Closed("configuration_closed");
@@ -22,13 +30,38 @@ function limit(text: string, max: number) {
   return n;
 }
 
+export function facilitatorConfig(env: Env) {
+  const rawMode = (env.FACILITATOR_MODE ?? "").trim().toLowerCase() || "payai";
+  if (rawMode !== "payai" && rawMode !== "cdp" && rawMode !== "auto") {
+    throw new Closed("configuration_closed");
+  }
+  const cdpMonthlyCap = env.CDP_MONTHLY_FREE_CAP !== undefined && env.CDP_MONTHLY_FREE_CAP !== ""
+    ? limit(env.CDP_MONTHLY_FREE_CAP, CDP_MONTHLY_FREE_HARD_CAP)
+    : CDP_MONTHLY_FREE_HARD_CAP;
+  const cdpKeyId = (env.CDP_API_KEY_ID ?? "").trim();
+  const cdpKeySecret = (env.CDP_API_KEY_SECRET ?? "").trim();
+  const cdpConfigured = Boolean(cdpKeyId && cdpKeySecret);
+  return {
+    mode: rawMode as FacilitatorMode,
+    cdpConfigured,
+    cdpKeyId,
+    cdpKeySecret,
+    cdpMonthlyCap
+  };
+}
+
 export function salesConfig(env: Env) {
   if (env.SALES_MODE !== "free-only" || !address.test(env.PAY_TO) || /^0x0{40}$/i.test(env.PAY_TO)) {
     throw new Closed("sales_closed");
   }
   const u = new URL(env.PUBLIC_ORIGIN);
   if (u.protocol !== "https:" || u.origin !== env.PUBLIC_ORIGIN) throw new Closed("invalid_origin");
-  return { origin: u.origin, payTo: env.PAY_TO, budget: limit(env.FREE_CREDIT_BUDGET, 980) };
+  return {
+    origin: u.origin,
+    payTo: env.PAY_TO,
+    budget: limit(env.FREE_CREDIT_BUDGET, 980),
+    facilitator: facilitatorConfig(env)
+  };
 }
 
 export function dailyCaps(env: Env) {
@@ -60,6 +93,38 @@ export function initBudget(sql: SqlStorage) {
   }
   sql.exec("INSERT OR IGNORE INTO quota (id, day, admitted, reserved, free_admitted) VALUES (1,'',0,0,0)");
   sql.exec("CREATE TABLE IF NOT EXISTS purchases (nonce_key TEXT PRIMARY KEY, request_key TEXT NOT NULL, tx TEXT, sealed BLOB) WITHOUT ROWID");
+  sql.exec("CREATE TABLE IF NOT EXISTS cdp_monthly_quota (month TEXT PRIMARY KEY, attempts INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID");
+}
+
+export function cdpMonthKey(now = Date.now()) {
+  return new Date(now).toISOString().slice(0, 7);
+}
+
+export function cdpMonthlyUsage(sql: SqlStorage, now = Date.now()) {
+  const month = cdpMonthKey(now);
+  const row = sql.exec<{ attempts: number }>("SELECT attempts FROM cdp_monthly_quota WHERE month=?", month).toArray()[0];
+  return { month, attempts: Number(row?.attempts ?? 0) };
+}
+
+export function reserveCdp(
+  storage: DurableObjectStorage,
+  cap: number,
+  nonceKey: string,
+  requestKey: string,
+  now = Date.now()
+) {
+  const boundedCap = Math.min(CDP_MONTHLY_FREE_HARD_CAP, cap);
+  const month = cdpMonthKey(now);
+  storage.transactionSync(() => {
+    const current = cdpMonthlyUsage(storage.sql, now).attempts;
+    if (current >= boundedCap) throw new CdpMonthlyCapReached("cdp_monthly_free_cap");
+    if (purchase(storage.sql, nonceKey)) throw new Closed("payment_already_reserved");
+    storage.sql.exec("INSERT INTO purchases(nonce_key,request_key) VALUES (?,?)", nonceKey, requestKey);
+    storage.sql.exec(
+      "INSERT INTO cdp_monthly_quota(month,attempts) VALUES (?,1) ON CONFLICT(month) DO UPDATE SET attempts=attempts+1",
+      month
+    );
+  });
 }
 
 export function admit(sql: SqlStorage, env: Env, bucket: "paid" | "free" = "paid", now = Date.now()) {

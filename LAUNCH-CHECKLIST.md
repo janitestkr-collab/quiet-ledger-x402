@@ -1,4 +1,4 @@
-# Quiet Ledger Deployment Checklist
+# Quiet Ledger Deployment Checklist (`v1.4.1`)
 
 ## Safe Default Configuration
 
@@ -7,7 +7,8 @@
 
 ## Operational Safety Guardrails
 
-1. **Free-Tier Budget Caps**: Default launch settings enforce `DAILY_REQUEST_LIMIT=4000` (split into free/paid Durable Object buckets) and `FREE_CREDIT_BUDGET=800`, reserving `3.00` credits per settlement attempt (`SOFT_ATTEMPTS=240`, `HARD_ATTEMPTS=320`).
-2. **Pre-Settlement Input Validation**: Invalid JSON, schema-failing parameters, and internal/reserved domains return `HTTP 400` before calling the facilitator and are never billed.
-3. **Zero-DO Static Discovery**: `/`, `/llms.txt`, `/robots.txt`, `/icon.svg`, `/.well-known/mcp.json`, `/.well-known/mcp-registry-auth`, `/.well-known/x402`, `/catalog`, `/openapi.json`, and `/.well-known/agent.json` bypass Durable Object SQLite completely.
-4. **Verification**: Run `npm run typecheck`, `npm test`, and `node scripts/smoke-live.mjs https://quiet-ledger-x402.<subdomain>.workers.dev` after every deployment.
+1. **Free-Tier Budget Caps**: Default launch settings enforce `DAILY_REQUEST_LIMIT=4000` (split into free/paid Durable Object buckets) and `FREE_CREDIT_BUDGET=800`, reserving `3.00` credits per PayAI settlement attempt (`SOFT_ATTEMPTS=240`, `HARD_ATTEMPTS=320`).
+2. **Optional Dual-Facilitator Free Cap (`FACILITATOR_MODE`)**: Defaults safely to `payai`. When `FACILITATOR_MODE=cdp` or `auto` is enabled with `CDP_API_KEY_ID` and `CDP_API_KEY_SECRET`, a strict SQLite monthly cap (`<= 950` CDP settlements per UTC month) automatically falls back to `payai` so free-tier overage is prevented.
+3. **Pre-Settlement Input Validation**: Invalid JSON, schema-failing parameters, and internal/reserved domains return `HTTP 400` before calling any facilitator and are never billed.
+4. **Zero-DO Static Discovery**: `/`, `/llms.txt`, `/llms-full.txt`, `/robots.txt`, `/icon.svg`, `/favicon.ico`, `/.well-known/mcp.json`, `/.well-known/mcp/server-card.json`, `/server.json`, `/.well-known/mcp-registry-auth`, `/.well-known/x402`, `/.well-known/x402.json`, `/catalog`, `/openapi.json`, `/.well-known/agent.json`, and `/.well-known/agent-card.json` bypass Durable Object SQLite completely.
+5. **Verification**: Run `npm run typecheck`, `npm test`, `node scripts/smoke-live.mjs --local`, and (after deployment) `node scripts/smoke-live.mjs https://quiet-ledger-x402.<subdomain>.workers.dev`.

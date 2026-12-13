@@ -104,6 +104,9 @@ function handleDoh(url) {
 export async function facilitator() {
   const state = {
     calls: [],
+    cdpCalls: [],
+    cdpAuthHeaders: [],
+    cdpRequests: [],
     mode: "ok",
     credits: "available",
     rate: "2.16",
@@ -111,6 +114,8 @@ export async function facilitator() {
     stale: false,
     requests: [],
     rpcCalls: [],
+    baseReply: null,
+    unexpected: [],
     dohCalls: [],
     agent402Calls: []
   };
@@ -119,12 +124,27 @@ export async function facilitator() {
     const reply = (body, status = 200) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 
     // Mock hardcoded Base mainnet RPC upstreams for local E2E testing (zero live internet dependency).
-    if (["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://1rpc.io/base"].includes(url.origin)) {
+    if ([
+      "https://mainnet.base.org",
+      "https://base-rpc.publicnode.com",
+      "https://base.gateway.tenderly.co",
+      "https://base-mainnet.g.alchemy.com",
+      "https://base-mainnet.public.blastapi.io"
+    ].includes(url.origin)) {
       state.rpcCalls.push(url.origin);
       const chunks = [];
       for await (const c of req) chunks.push(c);
-      const batch = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      return reply(handleBaseRpc(batch));
+      const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      if (req.headers.authorization || req.headers["payment-signature"] || req.headers["x-api-key"]) {
+        state.unexpected.push("private_header");
+        return reply({}, 403);
+      }
+      if (state.baseReply) {
+        const batch = Array.isArray(parsed) ? parsed : [parsed];
+        const result = batch.map(item => state.baseReply(item, url));
+        return reply(Array.isArray(parsed) ? result.reverse() : result[0]);
+      }
+      return reply(Array.isArray(parsed) ? handleBaseRpc(parsed) : handleBaseRpc([parsed])[0]);
     }
 
     // Mock hardcoded DoH upstreams for local E2E testing.
@@ -153,8 +173,36 @@ export async function facilitator() {
       });
     }
 
+    // Mock Coinbase CDP x402 Facilitator API for local dual-facilitator testing.
+    if (url.origin === "https://api.cdp.coinbase.com") {
+      const authHeader = String(req.headers.authorization ?? "");
+      if (!authHeader.startsWith("Bearer ") || authHeader.slice(7).split(".").length !== 3) {
+        return reply({ error: "unauthorized" }, 401);
+      }
+      if (req.method !== "POST" || !["/platform/v2/x402/verify", "/platform/v2/x402/settle"].includes(url.pathname)) {
+        return reply({}, 404);
+      }
+      state.cdpCalls.push(url.pathname);
+      state.cdpAuthHeaders.push(authHeader);
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const b = JSON.parse(Buffer.concat(chunks));
+      state.cdpRequests.push(b);
+      const p = b.paymentPayload;
+      const a = p.payload.authorization;
+      const validResource = p.resource.url.startsWith(origin + "/v1/") || p.resource.url === origin + "/mcp";
+      const valid = b.x402Version === 2 && p.x402Version === 2 && validResource &&
+        p.payload.signature === fakeSignature(a) && b.paymentRequirements.amount === a.value && b.paymentRequirements.payTo === payTo;
+      if (url.pathname.endsWith("/verify")) return reply({ isValid: valid, payer: a.from }, valid ? 200 : 400);
+      if (!valid || !req.headers["idempotency-key"]) return reply({ success: false }, 400);
+      if (state.mode === "lost") { req.socket.destroy(); return; }
+      if (state.mode === "reject") return reply({ success: false, payer: a.from, network, transaction: "", errorReason: "insufficient_funds" }, 422);
+      const tx = "0x" + createHash("sha256").update("cdp:" + p.payload.signature).digest("hex");
+      return reply({ success: true, payer: a.from, network, transaction: tx });
+    }
+
     if (url.origin !== "https://facilitator.payai.network" || req.headers.authorization ||
-        req.headers["x-api-key"]) { res.writeHead(403).end(); return; }
+        req.headers["x-api-key"]) { state.unexpected.push(url.origin); res.writeHead(403).end(); return; }
     state.calls.push(url.pathname);
     if (url.pathname === "/free-credits") return reply({ status: state.credits, exhausted: state.credits === "exhausted",
       addressType: "evm", payTo: url.searchParams.get("payTo"), network: url.searchParams.get("network") });

@@ -82,7 +82,7 @@ test("CSV quotes, HTML spans, escaped Markdown, valid dates and currency normali
 });
 
 test("Korean notice amounts expand 만원 and 억원 with exact signed decimal arithmetic", () => {
-  const cells = ["500만원", "8,000만원", "1.5억원", "0.000012345 만 원", "₩1.25억 원",
+  const cells = ["500만원", "8,000만원", "1.5억원", "0.000012345 만 원", "\u20a91.25억 원",
     "-0.5만원", "9,007,199,254,740,993만원", "0.00000만원", "3.50 USDC", "1,200원"];
   const content = ["금액", ...cells.map(cell => '"' + cell + '"')].join("\n");
   const parsed = parseTable({content, format: "csv"});
@@ -409,8 +409,42 @@ test("seller-diligence enforces 0% SSRF, combines DoH + Base RPC + Agent402, han
   assert.ok(unlisted.warnings.includes("agent402_seller_not_listed"));
 
   // Absolute 0% SSRF proof: target domain "seller.org" was NEVER directly fetched!
-  const allowed = new Set(["cloudflare-dns.com", "dns.google", "mainnet.base.org", "base-rpc.publicnode.com", "1rpc.io", "agent402.tools"]);
+  const allowed = new Set([
+    "cloudflare-dns.com",
+    "dns.google",
+    "mainnet.base.org",
+    "base-rpc.publicnode.com",
+    "base.gateway.tenderly.co",
+    "base-mainnet.g.alchemy.com",
+    "base-mainnet.public.blastapi.io",
+    "agent402.tools"
+  ]);
   assert.ok(seenHosts.length > 0 && seenHosts.every(h => allowed.has(h)), `Unexpected host fetched: ${seenHosts.join(",")}`);
+});
+
+test("wallet-readiness fails over past CF-blocked RPCs to non-CF Tenderly RPC and handles batch-400 single-call fallback", async t => {
+  const seen = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const u = String(url);
+    seen.push(u);
+    if (u === "https://mainnet.base.org") return new Response("forbidden", { status: 403 });
+    if (u === "https://base-rpc.publicnode.com") return new Response("rate limited", { status: 429 });
+    const parsed = JSON.parse(init.body);
+    if (Array.isArray(parsed)) return new Response("batch disabled", { status: 400 });
+    const one = item => {
+      if (item.method === "eth_getBlockByNumber") return { jsonrpc: "2.0", id: item.id, result: { number: "0x101", timestamp: "0x69350000" } };
+      if (item.method === "eth_getBalance") return { jsonrpc: "2.0", id: item.id, result: "0x0" };
+      if (item.method === "eth_getCode") return { jsonrpc: "2.0", id: item.id, result: "0x" };
+      if (item.method === "eth_getTransactionCount") return { jsonrpc: "2.0", id: item.id, result: "0x0" };
+      if (item.method === "eth_call") return { jsonrpc: "2.0", id: item.id, result: "0x" + "0".repeat(64) };
+      return { jsonrpc: "2.0", id: item.id, result: "0x0" };
+    };
+    return Response.json(one(parsed));
+  });
+  const res = await checkWalletReadiness({ address: "0x" + "c".repeat(40) });
+  assert.equal(res.rpcSource, "base.gateway.tenderly.co");
+  assert.equal(res.blockNumber, 257);
+  assert.ok(seen.includes("https://mainnet.base.org") && seen.includes("https://base-rpc.publicnode.com") && seen.includes("https://base.gateway.tenderly.co"));
 });
 
 test("kr-notice-intel extracts Korean public notice metadata, KST deadlines, KRW/만원/억원/천원 budgets, risk clauses and HWPX tables", () => {
@@ -464,15 +498,18 @@ test("kr-notice-intel extracts Korean public notice metadata, KST deadlines, KRW
   assert.ok(Buffer.byteLength(JSON.stringify(out), "utf8") < 16_384);
 });
 
-test("EXP-A1 descriptions, dual-tier pricing, Accept negotiation, llms.txt, robots.txt, icon, MCP auth, A2A agent card and HTML landing", () => {
-  assert.equal(endpoints.length, 8);
-  const core = endpoints.filter(e => e.priceMicro === "5000");
-  const flagship = endpoints.filter(e => e.priceMicro === "50000");
-  assert.equal(core.length, 6);
-  assert.equal(flagship.length, 2);
+test("EXP-A1 descriptions, market-aligned pricing, Accept negotiation, llms.txt, robots.txt, icon, MCP auth, A2A agent card and HTML landing", () => {
+  assert.equal(endpoints.length, 10);
+  assert.equal(endpoints.filter(e => e.priceMicro === "2000").length, 1);
+  assert.equal(endpoints.filter(e => e.priceMicro === "3000").length, 1);
+  assert.equal(endpoints.filter(e => e.priceMicro === "5000").length, 5);
+  assert.equal(endpoints.filter(e => e.priceMicro === "50000").length, 2);
+  assert.equal(endpoints.filter(e => e.priceMicro === "100000").length, 1);
   for (const e of endpoints) {
     assert.match(e.description, /^Use when an agent\b/);
   }
+  assert.equal(formatUsd("2000"), "$0.002");
+  assert.equal(formatUsd("3000"), "$0.003");
   assert.equal(formatUsd("5000"), "$0.005");
   assert.equal(formatUsd("10000"), "$0.010");
   assert.equal(formatUsd("50000"), "$0.050");
@@ -504,9 +541,9 @@ test("EXP-A1 descriptions, dual-tier pricing, Accept negotiation, llms.txt, robo
 
   const card = agentCard(endpoints, origin, payTo);
   assert.equal(card.name, "Quiet Ledger");
-  assert.equal(card.version, "1.3.1");
+  assert.equal(card.version, "1.4.1");
   assert.equal(card.baseBuilderCode, BASE_BUILDER_CODE);
-  assert.equal(card.skills.length, 8);
+  assert.equal(card.skills.length, 10);
   assert.equal(card.iconUrl, `${origin}/icon.svg`);
   assert.equal(card.links.mcp, `${origin}/mcp`);
   assert.equal(card.links.mcpManifest, `${origin}/.well-known/mcp.json`);
@@ -529,7 +566,7 @@ test("EXP-A1 descriptions, dual-tier pricing, Accept negotiation, llms.txt, robo
   for (const e of endpoints) assert.ok(html.includes(e.path));
 });
 
-test("v1.3.1 PayAPI probe safety, resource brand prefix within 80 chars, catalog MCP/Builder Code, and mcp.json manifest", () => {
+test("v1.4.0 PayAPI probe safety, resource brand prefix within 80 chars, catalog MCP/Builder Code, and mcp.json manifest", () => {
   const origin = "https://quiet.test";
   const payTo = "0x" + "a".repeat(40);
 
@@ -551,15 +588,20 @@ test("v1.3.1 PayAPI probe safety, resource brand prefix within 80 chars, catalog
   // 3. catalog() exposes mcpEndpoint, mcp object, and baseBuilderCode
   const cat = catalog(endpoints, origin, payTo);
   assert.equal(cat.mcpEndpoint, `${origin}/mcp`);
-  assert.deepEqual(cat.mcp, { transport: "streamable-http", url: `${origin}/mcp`, manifest: `${origin}/.well-known/mcp.json` });
+  assert.deepEqual(cat.mcp, {
+    transport: "streamable-http",
+    url: `${origin}/mcp`,
+    manifest: `${origin}/.well-known/mcp.json`,
+    serverCard: `${origin}/.well-known/mcp/server-card.json`
+  });
   assert.equal(cat.baseBuilderCode, BASE_BUILDER_CODE);
 
-  // 4. mcpManifest() exposes stateless streamable-http server, 10 tools, and baseBuilderCode
+  // 4. mcpManifest() exposes stateless streamable-http server, 12 tools, and baseBuilderCode
   const mf = mcpManifest(endpoints, origin, payTo);
-  assert.equal(mf.version, "1.3.1");
+  assert.equal(mf.version, "1.4.1");
   assert.equal(mf.protocolVersion, "2025-11-25");
   assert.equal(mf.baseBuilderCode, BASE_BUILDER_CODE);
   assert.deepEqual(mf.servers, [{ type: "streamable-http", url: `${origin}/mcp`, stateless: true, authentication: "none" }]);
-  assert.equal(mf.toolCount, 10);
-  assert.equal(mf.tools.length, 10);
+  assert.equal(mf.toolCount, 12);
+  assert.equal(mf.tools.length, 12);
 });

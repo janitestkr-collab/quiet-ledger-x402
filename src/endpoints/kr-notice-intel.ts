@@ -442,12 +442,12 @@ function extractBudgets(lines: string[]): { budgets: BudgetItem[]; maxKrwAmount:
   // Order matters: compound "X억 Y천/백/만원" BEFORE standalone units to avoid duplicate partial matches!
   const compoundEokMan = `(?<cEok>${num})\\s*억\\s*(?:(?<cCheon>[0-9]+)\\s*천\\s*)?(?:(?<cBaek>[0-9]+)\\s*백\\s*)?(?:(?<cMan>${num})\\s*)?만\\s*원?`;
   const koreanScaled = `(?<kNum>${num})\\s*(?<kUnit>억|천만|백만|만|천)\\s*원`;
-  const prefixCurr = `(?<pCurr>\\b(?:USDC|USD|ETH|KRW)|[$₩])\\s*(?<pNum>${num})`;
+  const prefixCurr = `(?<pCurr>\\b(?:USDC|USD|ETH|KRW)|[$\u20a9])\\s*(?<pNum>${num})`;
   const suffixCurr = `(?<![0-9.,])(?<sNum>${num})\\s*(?<sCurr>USDC\\b|USD\\b|ETH\\b|KRW\\b|원)`;
   const combined = new RegExp([compoundEokMan, koreanScaled, prefixCurr, suffixCurr].join("|"), "gi");
 
   for (const line of lines) {
-    if (!/원|₩|\$|USD|USDC|ETH|KRW|억|만/i.test(line)) continue;
+    if (!/원|\u20a9|\$|USD|USDC|ETH|KRW|억|만/i.test(line)) continue;
     for (const m of line.matchAll(combined)) {
       if (budgets.length >= 16) break;
       const g = m.groups!;
@@ -474,7 +474,7 @@ function extractBudgets(lines: string[]): { budgets: BudgetItem[]; maxKrwAmount:
         const rawCurr = (g.pCurr ?? g.sCurr ?? "").toUpperCase();
         const rawVal = (g.pNum ?? g.sNum ?? "0").replaceAll(",", "");
         if (rawCurr === "$") currency = "USD";
-        else if (rawCurr === "₩" || rawCurr === "원") currency = "KRW";
+        else if (rawCurr === "\u20a9" || rawCurr === "원") currency = "KRW";
         else if (rawCurr === "USD" || rawCurr === "USDC" || rawCurr === "ETH" || rawCurr === "KRW") currency = rawCurr;
         else continue;
         normalizedAmount = rawVal;

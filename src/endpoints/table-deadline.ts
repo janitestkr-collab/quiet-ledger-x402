@@ -114,10 +114,10 @@ function scaleWon(amount: string, places: number) {
 
 function amounts(text:string) {
   const found:string[]=[];
-  if (!/USDC|USD|ETH|KRW|원|₩|\$/i.test(text)) return found;
+  if (!/USDC|USD|ETH|KRW|원|\u20a9|\$/i.test(text)) return found;
   const n="(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\\.[0-9]+)?";
-  const scaled = "(?<![0-9.,])(?:(?:\\bKRW|₩)\\s*)?(?<won>[+-]?" + n + ")\\s*(?<unit>만|억)\\s*원";
-  const prefix = "(?<prefix>\\b(?:USDC|USD|ETH|KRW)|[$₩])\\s*(?<after>" + n + ")";
+  const scaled = "(?<![0-9.,])(?:(?:\\bKRW|\u20a9)\\s*)?(?<won>[+-]?" + n + ")\\s*(?<unit>만|억)\\s*원";
+  const prefix = "(?<prefix>\\b(?:USDC|USD|ETH|KRW)|[$\u20a9])\\s*(?<after>" + n + ")";
   const suffix = "(?<![0-9.,])(?<before>" + n + ")\\s*(?<suffix>USDC\\b|USD\\b|ETH\\b|KRW\\b|원)";
   for (const match of text.matchAll(new RegExp([scaled, prefix, suffix].join("|"), "gi"))) {
     const g = match.groups!;
@@ -127,14 +127,22 @@ function amounts(text:string) {
     }
     let currency = (g.prefix ?? g.suffix).toUpperCase();
     if (currency === "$") currency = "USD";
-    if (currency === "₩" || currency === "원") currency = "KRW";
+    if (currency === "\u20a9" || currency === "원") currency = "KRW";
     found.push((g.after ?? g.before).replaceAll(",", "") + " " + currency);
   }
   return found;
 }
 
+export function validateTableInput(input:Record<string,unknown>) {
+  const hasContent = typeof input.content === "string" && input.content.length > 0;
+  const hasText = typeof input.text === "string" && input.text.length > 0;
+  if (!hasContent && !hasText) bad("missing_content_or_text");
+  if (hasContent && hasText) bad("ambiguous_content_and_text");
+}
+
 export function parseTable(input:Record<string,unknown>) {
-  const content=String(input.content), requested=String(input.format);
+  validateTableInput(input);
+  const content=String(input.content ?? input.text), requested=typeof input.format==="string"?input.format:"auto";
   const detectedFormat=requested!=="auto"?requested:/<(?:[\w-]+:)?tbl\b/i.test(content)?"hwpx-xml":
     /<table\b/i.test(content)?"html":content.includes("|")?"markdown":"csv";
   if (requested==="auto" && detectedFormat==="csv" && !/[,\n\r]/.test(content)) bad("expected_table");
@@ -175,7 +183,7 @@ export function parseTable(input:Record<string,unknown>) {
   return { detectedFormat,tableCount:tables.length,headers,rowCount,cellCount:cells.length,cells,
     extractedDeadlines:[...deadlines],extractedAmounts:[...money] };
 }
-const exampleInput={ content:"Deadline,Amount\n2026-12-15,10 USD", format:"csv" };
+const exampleInput={ text:"Deadline,Amount\n2026-12-15,10 USD" };
 export const tableDeadline:Endpoint={
   path:"/v1/parse/table-deadline-json",method:"POST",name:"Table, HWPX & deadline JSON extractor",priceMicro:"5000",
   description:"Use when an agent must convert messy CSV, Markdown, HTML, or Korean HWPX-XML tables into deterministic typed JSON with merged-cell coordinates (rowspan/colspan), normalized ISO-8601 deadlines, and exact currency amounts (USD/USDC/ETH/KRW including 만원/억원). Times preserve local wall time.",
@@ -185,11 +193,12 @@ export const tableDeadline:Endpoint={
     "Extract merged-cell coordinates, ISO-8601 submission deadlines, and KRW/USD amounts from an HTML or Korean HWPX-XML notice table.",
     "Convert a Markdown or CSV schedule table into validated typed JSON cells with normalized deadlines and amounts."
   ],
-  inputSummary:'{"content":"string (1..14000, required)","format":"auto|html|markdown|csv|hwpx-xml (required)"}',
+  inputSummary:'{"text":"string (1..14000, minimal 1-field alias for content; format defaults to auto)"} or {"content":"string (1..14000)","format":"auto|html|markdown|csv|hwpx-xml (optional)"}',
   outputSummary:'{"data":{"detectedFormat":"string","tableCount":"int","headers":"string[]","rowCount":"int","cellCount":"int","cells":"[{r,c,rs,cs,raw,valueType}]","extractedDeadlines":"string[]","extractedAmounts":"string[]"},"provenance":{"source","fetched_at","block_or_version","sha256"}}',
-  input:object({content:string(14000,1),format:choice("auto",...formats)}),
+  input:object({text:string(14000,1),content:string(14000,1),format:choice("auto",...formats)},[]),
   output:object({detectedFormat:choice(...formats),tableCount:integer(16),headers:array(string(14000),32),rowCount:integer(200),cellCount:integer(400),
     cells:array(object({r:integer(199),c:integer(31),rs:integer(200,1),cs:integer(32,1),raw:string(14000),valueType:choice("text","date","amount","number")}),400),
     extractedDeadlines:array(string(32),32),extractedAmounts:array(string(14000),32)}),
+  validateInput:validateTableInput,
   exampleInput,exampleOutput:parseTable(exampleInput),exampleSha256:"5bf8a82f1638729a8a3754c7847b2b76023f3dc1735d74b6fe91920e4c004067", run:parseTable
 };
